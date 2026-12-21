@@ -4,7 +4,7 @@ slug: loftline
 title: "LoftLine"
 tagline: "Native macOS CAD/CAM for CNC routers: design, toolpaths, 3D preview, G-code."
 why: "I wanted a native Mac replacement for VCarve Pro for my Avid CNC PRO6096 instead of bouncing through Windows for every cut. Putting design, toolpaths, 3D previews and pre-flight G-code checks in one Swift app also made it possible to let AI assistants safely inspect and edit open CNC jobs."
-kind: tool
+kind: making
 tags: ["macos", "cnc", "swift"]
 launched: 2026-10-20
 links:
