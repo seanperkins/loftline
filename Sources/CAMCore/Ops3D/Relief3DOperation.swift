@@ -1,7 +1,7 @@
 import CADCore
 import Foundation
 
-/// 3D relief: heightmap from STL, z-level roughing + raster finishing (ball/flat/V tool).
+/// 3D relief: heightmap from STL or composite `ReliefModel`, z-level roughing + raster/offset/spiral finishing.
 ///
 /// Produces up to two toolpaths in cutting order: roughing (flat end mill, leaves
 /// `roughing.allowance`) then finishing (primary tool, drop-cutter raster). The machined area
@@ -20,6 +20,9 @@ public struct Relief3DOperation: ToolpathOperation {
     }
 
     public func generate(in context: CAMContext) throws -> [Toolpath] {
+        if case .compositeRelief = params.effectiveTarget {
+            return try generateComposite(in: context)
+        }
         guard let model = context.document.model(id: params.modelID) else { throw CAMError.missingModel(params.modelID) }
         let extraIDs = params.allModelIDs.dropFirst()
         let extras = extraIDs.compactMap { context.document.model(id: $0) }
@@ -44,14 +47,7 @@ public struct Relief3DOperation: ToolpathOperation {
             sideLimit = limit
             if two.side == .bottom { models = models.map { ReliefTwoSided.flipped($0, flip: split.flip, job: job) } }
         }
-        guard params.roughing.isEnabled || params.finishing.isEnabled else {
-            throw CAMError.invalidParameter("Enable roughing and/or finishing")
-        }
-        let finishTool = try context.tool(setup.toolID)
-        let roughTool = try context.tool(params.roughing.toolID ?? setup.toolID)
-        if params.roughing.isEnabled, roughTool.kind != .endMill {
-            throw CAMError.invalidParameter("3D roughing needs an end mill")
-        }
+        let (roughTool, finishTool) = try validatedTools(in: context)
 
         let boundaryShapes = context.document.shapes(ids: params.boundaryShapeIDs)
         var region = ReliefRegion.polygons(of: boundaryShapes, tolerance: context.tolerance)
@@ -87,15 +83,101 @@ public struct Relief3DOperation: ToolpathOperation {
             warnings.append("Model is deeper than the material thickness")
         }
         if !warnings.isEmpty { metadata["warning"] = warnings.joined(separator: "; ") }
+
+        return try emitPasses(map: map, region: region, roughTool: roughTool, finishTool: finishTool,
+                              restSource: restSource, restTool: restTool, metadata: metadata, context: context)
+    }
+
+    private func generateComposite(in context: CAMContext) throws -> [Toolpath] {
+        guard let reliefModel = context.document.reliefModel, reliefModel.hasComponents else {
+            throw CAMError.missingModel(ReliefModel.compositeSentinelID)
+        }
+        guard context.document.currentSheetID == MaterialSheet.primaryID else {
+            throw CAMError.invalidParameter("Composite 3D relief toolpaths are only supported on the primary material sheet.")
+        }
+        guard params.twoSided == nil else {
+            throw CAMError.invalidParameter("Two-sided machining is not supported for composite 3D relief models yet.")
+        }
+        let (roughTool, finishTool) = try validatedTools(in: context)
+        let composite = try ReliefCompositor.evaluate(model: reliefModel, document: context.document,
+                                                      cache: nil, strictForCAM: true)
+
+        // Default to activeMaskedBounds ONLY when boundaryShapeIDs is empty. When non-empty, fail closed
+        // on missing, parked, keep-out, secondary-sheet, bottom-side, or any open boundary contour.
+        let region: [[Vec2]]
+        if params.boundaryShapeIDs.isEmpty {
+            region = [ReliefRegion.rectangle(composite.activeMaskedBounds)]
+        } else {
+            var diags: [ReliefDiagnostic] = []
+            var resolved: [Shape] = []
+            for sid in params.boundaryShapeIDs {
+                guard let s = try ReliefGeneratorSupport.resolveShape(
+                    id: sid, in: context.document, componentID: setup.id, componentName: setup.name,
+                    role: "boundary", strictForCAM: true, diagnostics: &diags
+                ) else { continue }
+                guard !s.paths.isEmpty, s.paths.allSatisfy(\.isClosed) else {
+                    throw CAMError.invalidParameter("Boundary vector \"\(s.name)\" for \"\(setup.name)\" must be closed.")
+                }
+                resolved.append(s)
+            }
+            let polys = ReliefRegion.polygons(of: resolved, tolerance: context.tolerance)
+            guard !polys.isEmpty else {
+                throw CAMError.invalidParameter("Boundary vectors for \"\(setup.name)\" must be closed primary-sheet top-side vectors.")
+            }
+            region = polys
+        }
+        let regionBounds = Rect2(points: region.flatMap { $0 })
+        guard !regionBounds.isEmpty, regionBounds.width > 0 || regionBounds.height > 0 else {
+            throw CAMError.noGeometry
+        }
+
+        let restSource = params.finishing.isEnabled ? try restSource(in: context) : nil
+        let restTool: Tool? = try restSource.map { try context.tool($0.setup.toolID) }
+        let reach = max(finishTool.radius, roughTool.radius + max(0, params.roughing.allowance), restTool?.radius ?? 0)
+        let area = regionBounds.insetBy(-(reach + 2 * params.resolution))
+
+        var metadata: [String: String] = ["target": "compositeRelief"]
+        var warnings: [String] = []
+        let cellSize = Self.cellSize(requested: params.resolution, area: area)
+        if cellSize > params.resolution * 1.0001 {
+            warnings.append(String(format: "Heightmap resolution coarsened to %.4g", cellSize))
+        }
+
+        let map = try ReliefCompositor.heightmap(from: composite, over: area, cellSize: cellSize)
+        let primaryJob = context.document.job(ofSheet: MaterialSheet.primaryID) ?? context.document.job
+        if composite.datum.maxDepth > primaryJob.thickness + 1e-9 || map.maxDepth > primaryJob.thickness + 1e-9 {
+            warnings.append("Composite relief is deeper than the material thickness")
+        }
+        if !warnings.isEmpty { metadata["warning"] = warnings.joined(separator: "; ") }
+
+        return try emitPasses(map: map, region: region, roughTool: roughTool, finishTool: finishTool,
+                              restSource: restSource, restTool: restTool, metadata: metadata, context: context)
+    }
+
+    private func validatedTools(in context: CAMContext) throws -> (roughTool: Tool, finishTool: Tool) {
+        guard params.roughing.isEnabled || params.finishing.isEnabled else {
+            throw CAMError.invalidParameter("Enable roughing and/or finishing")
+        }
+        let finishTool = try context.tool(setup.toolID)
+        let roughTool = try context.tool(params.roughing.toolID ?? setup.toolID)
+        if params.roughing.isEnabled, roughTool.kind != .endMill {
+            throw CAMError.invalidParameter("3D roughing needs an end mill")
+        }
+        return (roughTool, finishTool)
+    }
+
+    private func emitPasses(map: ReliefHeightmap, region: [[Vec2]], roughTool: Tool, finishTool: Tool,
+                            restSource: Relief3DOperation?, restTool: Tool?,
+                            metadata: [String: String], context: CAMContext) throws -> [Toolpath] {
         let clearance = context.coords.job.effectivePlungeGap(default: context.units == .inch ? 0.04 : 1.0)
         let coords = context.coords
         var result: [Toolpath] = []
 
         if params.roughing.isEnabled {
             let moves = try ReliefRoughing.moves(map: map, region: region, tool: roughTool,
-                                             allowance: params.roughing.allowance,
-                                             passDepth: params.roughing.passDepth, strategy: params.roughing.strategy,
-                                             coords: coords, clearance: clearance, tolerance: context.tolerance)
+                                                 allowance: params.roughing.allowance,
+                                                 passDepth: params.roughing.passDepth, strategy: params.roughing.strategy,
+                                                 coords: coords, clearance: clearance, tolerance: context.tolerance)
             if !moves.isEmpty {
                 var meta = metadata
                 meta["pass"] = "roughing"
@@ -174,7 +256,7 @@ extension Relief3DOperation {
         if let me = flat.firstIndex(where: { $0.id == setup.id }), me < i {
             throw CAMError.invalidParameter("Rest after \"\(name)\": that toolpath is after this one")
         }
-        guard source.params.modelID == params.modelID, source.params.twoSided?.side == params.twoSided?.side else {
+        guard source.params.effectiveTarget == params.effectiveTarget, source.params.twoSided?.side == params.twoSided?.side else {
             throw CAMError.invalidParameter("Rest after \"\(name)\": that toolpath cuts another model or side")
         }
         return source

@@ -157,6 +157,7 @@ enum ProjectTools {
         ]
         if let path = s.fileURL?.path { out["path"] = path }
         if let machine = resolved.machine?.name { out["machine"] = machine }
+        if doc.reliefModel != nil { out["reliefModel"] = ReliefTools.summaryPayload(for: doc) }
         let more = doc.shapes.count - offset - shapes.count
         if more > 0 { out["moreShapes"] = more }
         return out

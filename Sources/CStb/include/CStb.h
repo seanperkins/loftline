@@ -2,13 +2,22 @@
 #ifndef CSTB_H
 #define CSTB_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Images. Both results are freed with cstb_free.
+// Images. All returned pixel/PNG buffers are freed with cstb_free.
+/// Probes image dimensions without decoding pixels. Returns 1 on success, 0 on failure.
+int cstb_image_info(const unsigned char *data, int length, int *width, int *height, int *channels);
 /// RGBA, 8 bits a channel, top row first; NULL when the data cannot be decoded.
 unsigned char *cstb_image_load(const unsigned char *data, int length, int *width, int *height);
+/// Bounded RGBA8 decode enforcing a cumulative live-byte cap (`max_alloc_bytes`); NULL on failure or cap breach.
+unsigned char *cstb_image_load_rgba_bounded(const unsigned char *data, int length, int *width, int *height, size_t max_alloc_bytes);
+/// Bounded RGBA16 decode (4 UInt16 per pixel) enforcing a cumulative live-byte cap (`max_alloc_bytes`); NULL on failure or cap breach.
+uint16_t *cstb_image_load_16_bounded(const unsigned char *data, int length, int *width, int *height, size_t max_alloc_bytes);
 /// A PNG of RGBA pixels; NULL on failure.
 unsigned char *cstb_png_encode(const unsigned char *rgba, int width, int height, int *length);
 void cstb_free(void *pointer);

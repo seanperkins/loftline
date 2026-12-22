@@ -50,9 +50,12 @@ struct OperationEditor: View {
             }
             if usesVectors {
                 vectorsRow
-                if !document.document.models.isEmpty || draft.setup.projectOntoModelID != nil {
+                if document.document.has3DContent || draft.setup.projectOntoModelID != nil {
                     Picker("Project onto 3D", selection: setupBinding(\.projectOntoModelID)) {
                         Text("None").tag(UUID?.none)
+                        if document.document.reliefModel?.hasComponents == true || draft.setup.projectOntoModelID == ReliefModel.compositeSentinelID {
+                            Text("Composite Relief").tag(Optional(ReliefModel.compositeSentinelID))
+                        }
                         ForEach(document.document.models) { Text($0.name).tag(Optional($0.id)) }
                     }
                     .help("Cut this toolpath's depths below the 3D model's surface instead of the material top")
@@ -191,11 +194,12 @@ struct OperationEditor: View {
         case .relief3D(let o):
             Relief3DForm(params: paramsBinding(o.params) { .relief3D(Relief3DOperation(setup: draft.setup, params: $0)) },
                          units: units, library: library, models: document.document.models,
+                         hasCompositeRelief: document.document.reliefModel?.hasComponents ?? false,
                          selection: document.selectedShapes.map(\.id),
                          split: Binding(get: { document.document.model(id: o.params.modelID)?.reliefSplit },
                                         set: { document.setReliefSplit($0, model: o.params.modelID) }),
                          onUseSplit: { document.useReliefSplit(model: o.params.modelID) },
-                         restCandidates: Self.restCandidates(before: draft.id, model: o.params.modelID, in: document.project))
+                         restCandidates: Self.restCandidates(before: draft.id, target: o.params.effectiveTarget, in: document.project))
         }
     }
 
@@ -328,15 +332,15 @@ struct OptionalToolPicker: View {
 }
 
 extension OperationEditor {
-    /// The 3D finishes of `model` that come before `id` in the program, as rest sources.
-    static func restCandidates(before id: UUID, model: UUID, in project: LoftLineProject) -> [(id: UUID, name: String)] {
+    /// The 3D finishes of `target` that come before `id` in the program, as rest sources.
+    static func restCandidates(before id: UUID, target: ReliefTarget, in project: LoftLineProject) -> [(id: UUID, name: String)] {
         var out: [(UUID, String)] = []
         for op in project.operations {
             let ops: [AnyOperation]
             if case .merge(let m) = op { ops = m.params.children } else { ops = [op] }
             for o in ops {
                 if o.id == id { return out }
-                if case .relief3D(let r) = o, r.params.finishing.isEnabled, r.params.modelID == model { out.append((o.id, o.setup.name)) }
+                if case .relief3D(let r) = o, r.params.finishing.isEnabled, r.params.effectiveTarget == target { out.append((o.id, o.setup.name)) }
             }
         }
         return out

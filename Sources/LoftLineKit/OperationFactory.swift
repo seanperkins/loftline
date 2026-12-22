@@ -194,10 +194,17 @@ public enum OperationFactory {
             p.cutDepth = min(p.cutDepth, thickness)
             return .holeMill(HoleMillOperation(setup: setup, params: p))
         case .relief3D:
-            guard let model = doc.models.first else { return nil }
             var s = setup
             s.shapeIDs = []
-            var p = Relief3DParameters(modelID: model.id, boundaryShapeIDs: shapeIDs).scaled(by: f)
+            var p: Relief3DParameters
+            if doc.reliefModel?.hasComponents == true {
+                p = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief,
+                                       boundaryShapeIDs: shapeIDs).scaled(by: f)
+            } else if let model = doc.models.first {
+                p = Relief3DParameters(modelID: model.id, boundaryShapeIDs: shapeIDs).scaled(by: f)
+            } else {
+                return nil
+            }
             // Roughing needs an end mill; the primary (finishing) tool is usually a ball nose.
             if library.tool(id: toolID)?.kind != .endMill {
                 if let mill = library.tools.first(where: { $0.kind == .endMill }) {

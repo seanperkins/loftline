@@ -18,6 +18,7 @@ struct SidebarView: View {
             Divider()
             switch document.sidebarTab {
             case .design: DesignSidebar(document: document)
+            case .modeling: ModelingSidebarView(document: document)
             case .toolpaths: ToolpathsSidebar(document: document)
             }
         }

@@ -527,6 +527,7 @@ struct Relief3DForm: View {
     var units: LengthUnit
     var library: ToolLibrary
     var models: [PlacedModel]
+    var hasCompositeRelief: Bool = false
     var selection: [UUID]
     /// The model's two-sided split, shared by both sides' toolpaths (edits go to the document).
     var split: Binding<ReliefSplit?> = .constant(nil)
@@ -587,14 +588,40 @@ struct Relief3DForm: View {
         })
     }
 
+    private var isCompositeTarget: Bool {
+        params.effectiveTarget == .compositeRelief
+    }
+
+    private var targetSelectionBinding: Binding<UUID> {
+        Binding(
+            get: { isCompositeTarget ? ReliefModel.compositeSentinelID : params.modelID },
+            set: { newID in
+                if newID == ReliefModel.compositeSentinelID {
+                    params.modelID = ReliefModel.compositeSentinelID
+                    params.target = .compositeRelief
+                    params.additionalModelIDs = nil
+                    params.twoSided = nil
+                } else {
+                    params.modelID = newID
+                    params.target = .model(newID)
+                }
+            }
+        )
+    }
+
     var body: some View {
         InspectorSection(title: "3D Model") {
-            Picker("Model", selection: $params.modelID) {
-                if !models.contains(where: { $0.id == params.modelID }) { Text("Missing model").tag(params.modelID) }
+            Picker("Model", selection: targetSelectionBinding) {
+                if hasCompositeRelief || isCompositeTarget {
+                    Text("Composite Relief").tag(ReliefModel.compositeSentinelID)
+                }
+                if !isCompositeTarget && !models.contains(where: { $0.id == params.modelID }) {
+                    Text("Missing model").tag(params.modelID)
+                }
                 ForEach(models) { Text($0.name).tag($0.id) }
             }
                 .fieldHelp("Model")
-            if models.count > 1 {
+            if !isCompositeTarget && models.count > 1 {
                 Text("Combine with").font(.caption).foregroundStyle(.secondary)
                 ForEach(models.filter { $0.id != params.modelID }) { m in
                     Toggle(m.name, isOn: combinedBinding(m.id))
@@ -608,8 +635,10 @@ struct Relief3DForm: View {
                 Button("Clear") { params.boundaryShapeIDs = [] }.disabled(params.boundaryShapeIDs.isEmpty)
             }
         }
-        Divider()
-        twoSidedSection
+        if !isCompositeTarget {
+            Divider()
+            twoSidedSection
+        }
         Divider()
         InspectorSection(title: "Roughing") {
             Toggle("Rough first", isOn: $params.roughing.isEnabled)

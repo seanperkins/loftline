@@ -14,7 +14,12 @@ extension UTType {
 }
 
 enum SidebarTab: String, CaseIterable, Identifiable {
-    case design = "Design", toolpaths = "Toolpaths"
+    case design = "Design", modeling = "Modeling", toolpaths = "Toolpaths"
+    var id: String { rawValue }
+}
+
+enum Preview3DMode: String, CaseIterable, Identifiable {
+    case model = "3D Model", toolpath = "Toolpath Preview"
     var id: String { rawValue }
 }
 
@@ -48,6 +53,8 @@ enum DocumentSheet: Identifiable, Equatable {
     case drawing(DrawingSheet)
     /// File / IO dialogs (model parts, job notes, clipart…), see `IOSheets.swift`.
     case io(IOSheet)
+    /// 3D Relief modeling creation sheets (Create Shape, Two-Rail Sweep, Extrude, Depth Map).
+    case reliefSheet(ReliefSheetKind)
 
     var id: String {
         switch self {
@@ -68,6 +75,7 @@ enum DocumentSheet: Identifiable, Equatable {
         case .productionPlates: return "productionPlates"
         case .drawing(let d): return "drawing-\(d.rawValue)"
         case .io(let s): return "io-\(s.id)"
+        case .reliefSheet(let k): return "relief-\(k.id)"
         }
     }
 }
@@ -160,6 +168,18 @@ final class LoftLineDocument: ReferenceFileDocument {
     @Published var snapToGrid = true
     @Published var sidebarTab: SidebarTab = .design
     @Published var centerMode: CenterMode = .design2D
+    @Published var preview3DMode: Preview3DMode = .toolpath
+    /// Selected component in the Modeling sidebar.
+    @Published var selectedReliefComponentID: UUID?
+    /// Transient draft for live 60 Hz slider preview in the Modeling inspector / creation sheets
+    /// (never fires `perform`, `VariableLinks.reconcile`, or undo snapshots until committed).
+    @Published var liveReliefEdit: ReliefModel?
+    /// Whether the 2D canvas draws the shaded grayscale composite relief behind vectors.
+    @Published var showReliefUnderlay: Bool = true
+    /// Cached shaded grayscale CGImage for the 2D canvas relief underlay.
+    @Published var reliefUnderlayImage: CGImage?
+    /// Latest off-main-thread evaluated composite relief maxDepth (used by ModelingSidebarView without blocking body).
+    @Published var reliefMaxDepth: Double?
     /// Side shown and edited in a two-sided job.
     @Published var activeSide: JobSide = .top
     /// The sheet shown on the document window. Opening one while another is open beeps and changes nothing: a menu

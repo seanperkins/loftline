@@ -33,6 +33,11 @@ public struct Document: Codable, Hashable, Sendable {
     /// `showNotesOnOpen` is true and printed on the job sheet.
     public var notes: String?
     public var showNotesOnOpen: Bool?
+    /// Aspire-style 3D relief component tree (primary sheet only; nil when unused so 2D files stay minimal).
+    public var reliefModel: ReliefModel?
+
+    /// True when the document has either standalone 3D models or relief modeling components.
+    public var has3DContent: Bool { !models.isEmpty || (reliefModel?.hasComponents ?? false) }
 
     public init(name: String = "Untitled", units: LengthUnit = .inch, job: JobSetup? = nil,
                 layers: [Layer]? = nil, shapes: [Shape] = [], models: [PlacedModel] = [],

@@ -28,7 +28,7 @@ import Testing
         let tools = AssistantTools.server(service: h.service, access: h.access, link: DocumentMode(folder: h.allowed))
         let names = tools.map(\.name)
         #expect(Set(names).count == names.count)
-        #expect(names.count == 22, "\(names)")
+        #expect(names.count == 29, "\(names)")
         for tool in tools {
             #expect(tool.inputSchema["type"] as? String == "object", "\(tool.name)")
             let properties = tool.inputSchema["properties"] as? [String: Any] ?? [:]

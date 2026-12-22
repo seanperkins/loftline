@@ -17,7 +17,7 @@
     "layers" : [
       {
         "colorHex" : "#000000",
-        "id" : "83637EA3-BBC3-434C-9BAD-4BB17D8D634A",
+        "id" : "F1F9D4D1-6957-4F53-A92B-29248E8F1428",
         "isLocked" : false,
         "isVisible" : true,
         "name" : "Layer 1"
@@ -29,9 +29,9 @@
     "name" : "Untitled",
     "shapes" : [
       {
-        "id" : "229CCB88-7A17-4C47-BD14-27F4AF78CEE8",
+        "id" : "589317EF-F07A-4476-9A65-F0A98D4E9415",
         "isLocked" : false,
-        "layerID" : "83637EA3-BBC3-434C-9BAD-4BB17D8D634A",
+        "layerID" : "F1F9D4D1-6957-4F53-A92B-29248E8F1428",
         "name" : "Plaque",
         "origin" : {
           "drawn" : {
@@ -137,7 +137,7 @@
     ],
     "units" : "inch"
   },
-  "formatVersion" : 3,
+  "formatVersion" : 4,
   "machineInferredFor" : "avid-pro6096-mach4-inch",
   "machineSnapshot" : {
     "id" : "avid-pro6096",
@@ -176,7 +176,7 @@
             "stepover" : 0.7
           },
           "setup" : {
-            "id" : "1631BD23-6B22-456C-B01B-7D15E30D4587",
+            "id" : "824612B0-9B51-497C-91F8-7E74E0324CB4",
             "isEnabled" : true,
             "name" : "Facing 1",
             "shapeIDs" : [
@@ -221,11 +221,11 @@
             }
           },
           "setup" : {
-            "id" : "C3BCE36B-A61D-46B6-ACE2-8C5AB7169C31",
+            "id" : "0FED3C15-D18F-4F25-AD2A-7A62F30D6222",
             "isEnabled" : true,
             "name" : "Profile 1",
             "shapeIDs" : [
-              "229CCB88-7A17-4C47-BD14-27F4AF78CEE8"
+              "589317EF-F07A-4476-9A65-F0A98D4E9415"
             ],
             "toolID" : "00000000-0000-4000-8000-000000000001"
           }

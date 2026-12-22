@@ -34,7 +34,7 @@ struct HarnessScenario: Decodable {
     var steps: [Step]
 
     static let modes: Set<String> = ["2d", "split", "3d"]
-    static let tabs: Set<String> = ["design", "toolpaths"]
+    static let tabs: Set<String> = ["design", "modeling", "toolpaths"]
     static let appearances: Set<String> = ["light", "dark", "system"]
     static let samples: Set<String> = ["sign"]
     static let views: Set<String> = ["threeQuarter", "iso", "top", "front", "back", "left", "right", "bottom"]
@@ -55,7 +55,9 @@ struct HarnessScenario: Decodable {
         "size": "size: [w, h] content size of the window",
         "mode": "value: 2d | split | 3d",
         "fit": "zoom the 2D canvas to the material, or to the selection with value: selection",
-        "tab": "value: design | toolpaths",
+        "tab": "value: design | modeling | toolpaths",
+        "preview3DMode": "value: model | toolpath",
+        "seedRelief": "name: optional component name; seeds a relief dome on the first closed shape and opens Modeling",
         "tool": "value: a canvas tool such as select, rectangle, nodeEdit",
         "select": "names: shapes to select by name",
         "selectToolpath": "name: a toolpath to select (also shows the Toolpaths tab)",
@@ -126,7 +128,11 @@ struct HarnessScenario: Decodable {
         case "mode":
             guard let v = step.value, modes.contains(v) else { throw fail("value must be 2d, split or 3d") }
         case "tab":
-            guard let v = step.value, tabs.contains(v) else { throw fail("value must be design or toolpaths") }
+            guard let v = step.value, tabs.contains(v) else { throw fail("value must be design, modeling or toolpaths") }
+        case "preview3DMode":
+            guard let v = step.value, ["model", "toolpath"].contains(v) else { throw fail("value must be model or toolpath") }
+        case "seedRelief":
+            break
         case "tool":
             guard step.value?.isEmpty == false else { throw fail("value must name a tool") }
         case "select":

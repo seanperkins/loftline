@@ -69,6 +69,7 @@ struct ContentView: View {
             case .productionPlates: ProductionPlatesSheet(document: document)
             case .drawing(let kind): DrawingSheetHost(document: document, kind: kind)
             case .io(let s): IOSheetHost(document: document, sheet: s)
+            case .reliefSheet(let kind): ReliefSheetHost(document: document, kind: kind)
             }
         }
         .alert(item: $document.alert) { a in

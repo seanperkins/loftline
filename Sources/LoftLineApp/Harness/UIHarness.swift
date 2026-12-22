@@ -317,8 +317,32 @@ final class UIHarness {
             doc.requestCanvas(step.value == "selection" ? .fitSelection : .fit)
             await settle()
         case "tab":
-            doc.sidebarTab = step.value == "toolpaths" ? .toolpaths : .design
+            switch step.value {
+            case "toolpaths": doc.sidebarTab = .toolpaths
+            case "modeling": doc.sidebarTab = .modeling
+            default: doc.sidebarTab = .design
+            }
             await settle()
+        case "preview3DMode":
+            doc.preview3DMode = step.value == "model" ? .model : .toolpath
+            await settle(0.5)
+        case "seedRelief":
+            let closedShapes = doc.document.shapes.filter { $0.paths.contains(where: \.isClosed) }
+            if let first = closedShapes.first {
+                let comp = ReliefComponent(
+                    name: step.name ?? "Plaque Dome",
+                    combineMode: .add,
+                    source: .shape(ShapeRelief(shapeIDs: [first.id], profile: .curved(angleDegrees: 35), heightLimit: .limit(0.25))),
+                    baseHeight: 0.05
+                )
+                doc.performRelief("Seed Relief") { d in
+                    try ReliefCommands.addComponent(comp, in: &d)
+                }
+                doc.selectedReliefComponentID = comp.id
+                doc.sidebarTab = .modeling
+                doc.preview3DMode = .model
+            }
+            await settle(1.2)
         case "tool":
             guard let tool = CanvasTool(rawValue: step.value ?? "") else {
                 throw HarnessError(message: "unknown tool \"\(step.value ?? "")\"; tools: " + CanvasTool.allCases.map(\.rawValue).joined(separator: ", "))

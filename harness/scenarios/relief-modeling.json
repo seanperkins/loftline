@@ -1,0 +1,13 @@
+{
+  "name": "3D relief modeling tab, inspector, 2D underlay, and 3D model view",
+  "window": [1280, 820],
+  "steps": [
+    {"op": "sample", "name": "sign"},
+    {"op": "seedRelief", "name": "Plaque Dome"},
+    {"op": "tab", "value": "modeling"},
+    {"op": "mode", "value": "split"},
+    {"op": "preview3DMode", "value": "model"},
+    {"op": "wait", "seconds": 3.0},
+    {"op": "capture", "name": "modeling-split"}
+  ]
+}

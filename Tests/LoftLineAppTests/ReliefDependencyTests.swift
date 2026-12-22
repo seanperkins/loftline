@@ -130,18 +130,18 @@ private let eighth = ToolLibrary.seeded.tools[4]    // 1/8" ball nose
             return v
         }
         let back = try ToolpathTemplate.decode(from: JSONSerialization.data(withJSONObject: walk(obj)))
-        #expect(back.formatVersion == 2)
+        #expect(back.formatVersion == 3)
         #expect(back.entries.map(\.reliefSplit) == Array(repeating: ReliefSplit(flip: .topBottom, splitDepth: 0.5, web: 0.04), count: 2))
         guard case .relief3D(let r) = back.entries[1].operation else { Issue.record("not a relief"); return }
         #expect(r.params.finishing.rest == .operation(source.setup.id))
     }
 
-    @Test func version2TemplateIsRefusedByVersion1Reader() throws {
+    @Test func version3TemplateIsRefusedByOlderReaders() throws {
         let (p, _, _) = project()
         let data = try ToolpathTemplate.make(from: p, library: .seeded).encoded()
         let obj = try JSONSerialization.jsonObject(with: data) as! [String: Any]
-        // A version 1 reader refuses any formatVersion above 1 (`ToolpathTemplate.decode`).
-        #expect(ToolpathTemplate.currentFormatVersion == 2 && (obj["formatVersion"] as? Int) == 2)
+        // Older readers refuse any formatVersion above their own currentFormatVersion (`ToolpathTemplate.decode`).
+        #expect(ToolpathTemplate.currentFormatVersion == 3 && (obj["formatVersion"] as? Int) == 3)
     }
 
     @Test(arguments: [(LengthUnit.inch, LengthUnit.millimeter), (.millimeter, .inch)])

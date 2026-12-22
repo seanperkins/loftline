@@ -6,13 +6,23 @@ import Foundation
 extension LoftLineProject {
     public static let bottomLayerName = "Bottom Side"
 
-    /// Side an operation machines (from its vectors' layers). nil = vectors on both sides.
-    /// Operations without vectors (3D relief) are on the top side.
-    public func side(of op: AnyOperation) -> JobSide? {
-        guard document.job.isTwoSided else { return .top }
-        return document.side(ofShapes: op.setup.shapeIDs)
+    /// Side an operation machines in `doc` (using `doc.job` for two-sidedness).
+    /// Returns `nil` when 2D vectors span both sides of a two-sided job.
+    public func side(of op: AnyOperation, in doc: Document) -> JobSide? {
+        guard doc.job.isTwoSided else { return .top }
+        if case .relief3D(let r) = op {
+            switch r.params.twoSided?.side {
+            case .bottom: return .bottom
+            case .top, .none: return .top
+            }
+        }
+        return doc.side(ofShapes: op.setup.shapeIDs)
     }
 
+    /// Side an operation machines on the active sheet. nil = vectors on both sides.
+    public func side(of op: AnyOperation) -> JobSide? {
+        side(of: op, in: document)
+    }
 
     /// Job setup an operation is machined with (its sheet and side), or an error message.
     public func machiningJob(for op: AnyOperation) -> Result<JobSetup, ToolpathSetupError> {
@@ -21,7 +31,7 @@ extension LoftLineProject {
         guard job.isTwoSided else { return .success(job) }
         var d = document
         d.job = job
-        guard let side = d.side(ofShapes: op.setup.shapeIDs) else { return .failure(.sides) }
+        guard let side = side(of: op, in: d) else { return .failure(.sides) }
         return .success(job.forSide(side))
     }
 

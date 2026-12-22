@@ -28,6 +28,15 @@ extension CanvasNSView {
         let vt = viewTransform
 
         drawMaterial(ctx, doc, vt)
+        if doc.showReliefUnderlay,
+           doc.document.currentSheetID == MaterialSheet.primaryID,
+           let underlay = doc.reliefUnderlayImage {
+            let matRect = viewRect(doc.document.job.materialBounds)
+            ctx.saveGState()
+            ctx.setAlpha(0.75)
+            ctx.draw(underlay, in: matRect)
+            ctx.restoreGState()
+        }
         PlacedImageRenderer.drawAll(doc.document, in: ctx, transform: vt)
         drawLayoutOverlay(ctx, doc, vt)
         drawGrid(ctx, doc)

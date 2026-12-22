@@ -72,6 +72,7 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
     public func generate(in context: CAMContext) throws -> [Toolpath] {
         var ctx = context
         if let o = setup.toolOverride, !o.isEmpty { ctx.toolOverrides[setup.toolID] = o }
+        try validateCompositeScoping(in: ctx.document)
         var tps = try operation.generate(in: ctx)
         // Array copies first, so each copy is projected onto the model where it actually lands.
         if let array = setup.arrayCopy {
@@ -94,6 +95,42 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
         // A merge's children were noted when they were generated (merges are flattened one level,
         // so a merge never holds a merge).
         return kind == .merge ? tps : Self.notingCutsBeyondTheFlute(tps, in: ctx)
+    }
+
+    /// Every operation node in this tree (including `.merge` containers and their recursive children).
+    public var allOperationNodes: [AnyOperation] {
+        if case .merge(let m) = self { return [self] + m.params.children.flatMap(\.allOperationNodes) }
+        return [self]
+    }
+
+    /// True when this operation directly targets or projects onto the composite 3D relief model.
+    public var targetsCompositeRelief: Bool {
+        if case .relief3D(let r) = self, case .compositeRelief = r.params.effectiveTarget { return true }
+        return setup.projectOntoModelID == ReliefModel.compositeSentinelID
+    }
+
+    func validateCompositeScoping(in document: Document) throws {
+        let nodes = allOperationNodes
+        guard nodes.contains(where: \.targetsCompositeRelief) else { return }
+        guard document.currentSheetID == MaterialSheet.primaryID else {
+            throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the primary material sheet.")
+        }
+        let primaryJob = document.job(ofSheet: MaterialSheet.primaryID) ?? document.job
+        for node in nodes {
+            if case .relief3D(let r) = node, r.params.twoSided?.side == .bottom {
+                throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the top side.")
+            }
+            for sid in node.setup.shapeIDs {
+                guard let shape = document.shape(id: sid),
+                      let layer = document.layer(id: shape.layerID) else { continue }
+                if let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
+                    throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the primary material sheet.")
+                }
+                if primaryJob.isTwoSided && layer.side == .bottom {
+                    throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the top side.")
+                }
+            }
+        }
     }
 
     /// Adds a warning to every toolpath that cuts deeper than its tool's flute length (last, so it

@@ -42,9 +42,9 @@ public struct VectorSelector: Codable, Hashable, Sendable {
 /// parameters and tools, and picks its vectors again with a `VectorSelector`.
 public struct ToolpathTemplate: Codable, Hashable, Sendable {
     public static let fileExtension = "loftlinetoolpaths"
-    /// 2: a rest pass names the toolpath it follows and a two-sided relief carries its model's split (`Entry.reliefSplit`).
-    /// A version 1 reader refuses version 2 (`decode`); this one upgrades version 1.
-    public static let currentFormatVersion = 2
+    /// 3: adds composite 3D relief targeting (`Relief3DParameters.target == .compositeRelief`).
+    /// Upgrades version 1 and version 2 templates cleanly.
+    public static let currentFormatVersion = 3
 
     public struct Entry: Codable, Hashable, Sendable {
         /// The operation with its vector references removed.
@@ -124,8 +124,15 @@ public struct ToolpathTemplate: Codable, Hashable, Sendable {
             let id = fresh[e.operation.id] ?? UUID()
             setup.id = used.insert(id).inserted ? id : UUID()
             if case .relief3D(var r) = op {
-                guard let model = document.models.first else { continue }
-                r.params.modelID = model.id
+                if case .compositeRelief = r.params.effectiveTarget {
+                    guard document.reliefModel?.hasComponents == true else { continue }
+                    r.params.modelID = ReliefModel.compositeSentinelID
+                    r.params.target = .compositeRelief
+                } else {
+                    guard let model = document.models.first else { continue }
+                    r.params.modelID = model.id
+                    r.params.target = nil
+                }
                 if case .operation(let src)? = r.params.finishing.rest, let id = fresh[src] {
                     r.params.finishing.rest = .operation(id)
                 }
@@ -158,6 +165,7 @@ public struct ToolpathTemplate: Codable, Hashable, Sendable {
             throw CAMError.invalidParameter("This toolpath template was saved by a newer version of LoftLine")
         }
         if t.formatVersion < 2 { t.upgradeFromVersion1() }
+        if t.formatVersion < Self.currentFormatVersion { t.formatVersion = Self.currentFormatVersion }
         return t
     }
 

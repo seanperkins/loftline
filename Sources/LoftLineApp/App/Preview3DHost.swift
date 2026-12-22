@@ -58,13 +58,36 @@ struct Preview3DHost: View {
     }
 
     var body: some View {
-        SimulationPreviewView(
-            job: document.outputProject.document.job, units: document.document.units, toolpaths: toolpaths,
-            rapidRate: SimulationPreviewView.rapidRate(for: document.postProfile, units: document.document.units),
-            scope: $scope, emptyMessage: scope.emptyMessage, documentName: document.document.name,
-            vectors: vectors, selectedVectors: selectedVectors,
-            clamps: ClampList.items(in: document.outputProject.document),
-            onDrawShape: { addDrawnShape($0, closed: $1) },
-            onSelectAt: { select(at: $0, tolerance: $1) })
+        VStack(spacing: 0) {
+            if document.document.has3DContent || document.liveReliefEdit != nil {
+                HStack {
+                    Picker("3D View Mode", selection: $document.preview3DMode) {
+                        ForEach(Preview3DMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: 280)
+                    Spacer()
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.bar)
+                Divider()
+            }
+
+            if document.preview3DMode == .model && (document.effectiveReliefModel?.hasComponents ?? false) {
+                ReliefModelPreviewView(document: document)
+            } else {
+                SimulationPreviewView(
+                    job: document.outputProject.document.job, units: document.document.units, toolpaths: toolpaths,
+                    rapidRate: SimulationPreviewView.rapidRate(for: document.postProfile, units: document.document.units),
+                    scope: $scope, emptyMessage: scope.emptyMessage, documentName: document.document.name,
+                    vectors: vectors, selectedVectors: selectedVectors,
+                    clamps: ClampList.items(in: document.outputProject.document),
+                    onDrawShape: { addDrawnShape($0, closed: $1) },
+                    onSelectAt: { select(at: $0, tolerance: $1) })
+            }
+        }
     }
 }

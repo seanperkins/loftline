@@ -26,10 +26,10 @@ import Testing
         return p
     }
 
-    @Test func formatVersionsAreThreeAndInStep() {
-        #expect(LoftLineProject.currentFormatVersion == 3)
+    @Test func formatVersionsAreFourAndInStep() {
+        #expect(LoftLineProject.currentFormatVersion == 4)
         #expect(LoftLineFile.currentVersion == LoftLineProject.currentFormatVersion)
-        #expect(LoftLineProject().formatVersion == 3)
+        #expect(LoftLineProject().formatVersion == 4)
     }
 
     // MARK: Version 2 -> 3: rest passes name their operation; a relief's split is stored on its model (#8)

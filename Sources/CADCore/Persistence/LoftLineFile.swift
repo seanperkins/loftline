@@ -9,7 +9,7 @@ import Foundation
 public enum LoftLineFile {
     public static let fileExtension = "loftline"
     /// Keep in step with `LoftLineProject.currentFormatVersion`.
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
     /// A migration rewrites the top-level JSON object from version N to N + 1.
     public typealias Migration = @Sendable (inout [String: Any]) throws -> Void
@@ -24,6 +24,9 @@ public enum LoftLineFile {
         // types read version 2's fields (`restToolID`, a split on `twoSided`) and `LoftLineProject.decode` upgrades
         // them; the bump is what makes a version 2 app refuse a version 3 file instead of misreading it.
         2: { _ in },
+        // 3 -> 4: adds optional `document.reliefModel` and `Relief3DParameters.target` for composite 3D relief modeling.
+        // Older files omit both and decode unchanged.
+        3: { _ in },
     ]
 
     /// The file's `formatVersion` (files without one are treated as version 1).
