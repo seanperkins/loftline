@@ -28,7 +28,7 @@ enum TriangleRasterizer {
             let fi1 = (maxX - origin.x) * invCS + 0.5
             let fj0 = (minY - origin.y) * invCS + 0.5
             let fj1 = (maxY - origin.y) * invCS + 0.5
-            if fi1 < 0 || fi0 > Double(cols - 1) || fj1 < 0 || fj0 > Double(rows - 1) { return nil }
+            if fi1 < 0 || fi0 >= Double(cols) || fj1 < 0 || fj0 >= Double(rows) { return nil }
             let i0 = SafeInt.clampedFloor(fi0, min: 0, max: cols - 1)
             let i1 = SafeInt.clampedFloor(fi1, min: 0, max: cols - 1)
             let j0 = SafeInt.clampedFloor(fj0, min: 0, max: rows - 1)

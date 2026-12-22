@@ -7,6 +7,7 @@
     {"op": "tab", "value": "modeling"},
     {"op": "mode", "value": "split"},
     {"op": "preview3DMode", "value": "model"},
+    {"op": "wait", "seconds": 3.0},
     {"op": "capture", "name": "modeling-split"}
   ]
 }

@@ -87,18 +87,10 @@ enum TwoRailSweepGenerator {
                 let d = railA.point(atFraction: u).distance(to: railB.point(atFraction: u))
                 if d > maxW { maxW = d }
             }
-            if railA.totalLength > 1e-12 {
-                let invA = 1.0 / railA.totalLength
-                for c in railA.cumulative {
-                    let u = c * invA
-                    let d = railA.point(atFraction: u).distance(to: railB.point(atFraction: u))
-                    if d > maxW { maxW = d }
-                }
-            }
-            if railB.totalLength > 1e-12 {
-                let invB = 1.0 / railB.totalLength
-                for c in railB.cumulative {
-                    let u = c * invB
+            for rail in [railA, railB] {
+                let invLen = 1.0 / rail.totalLength
+                for c in rail.cumulative {
+                    let u = c * invLen
                     let d = railA.point(atFraction: u).distance(to: railB.point(atFraction: u))
                     if d > maxW { maxW = d }
                 }
@@ -110,8 +102,8 @@ enum TwoRailSweepGenerator {
         var nv = SafeInt.clampedCeil(max(maxCrossWidth, cs) / (0.75 * cs), min: 2, max: maxNV)
         if nu * nv > maxQuads {
             let scale = (Double(maxQuads) / Double(nu * nv)).squareRoot()
-            nu = max(2, SafeInt.clampedFloor(Double(nu) * scale, min: 2, max: maxNU))
-            nv = max(2, SafeInt.clampedFloor(Double(nv) * scale, min: 2, max: maxNV))
+            nu = SafeInt.clampedFloor(Double(nu) * scale, min: 2, max: maxNU)
+            nv = SafeInt.clampedFloor(Double(nv) * scale, min: 2, max: maxNV)
             maxCrossWidth = measureMaxCrossWidth(forNU: nu)
         }
 

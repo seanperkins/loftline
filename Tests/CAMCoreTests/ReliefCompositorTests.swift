@@ -162,6 +162,23 @@ import Testing
         #expect(throws: CAMError.self) {
             _ = try ReliefCompositor.evaluate(model: model, document: doc, cache: cache, strictForCAM: true)
         }
+
+        // Cache key includes primary sheet's isTwoSided state so enabling two-sided invalidates bottom-layer entries
+        var twoDoc = makeDoc(width: 4, height: 4)
+        var botLayer = Layer(name: "Bottom"); botLayer.side = .bottom; botLayer.sheetID = MaterialSheet.primaryID
+        twoDoc.layers.append(botLayer)
+        let botRect = Shape(name: "BotRect", layerID: botLayer.id,
+                            paths: [ShapeFactory.rectangle(Rect2(x: 1, y: 1, width: 2, height: 2))])
+        twoDoc.add(botRect)
+        let botModel = ReliefModel(levels: [ReliefLevel(name: "L1", components: [
+            ReliefComponent(name: "BotFlat", source: .shape(ShapeRelief(shapeIDs: [botRect.id], profile: .flat)), baseHeight: 0.2)
+        ])], resolution: .standard)
+        let singlePreview = try ReliefCompositor.evaluate(model: botModel, document: twoDoc, cache: cache, strictForCAM: false)
+        #expect(singlePreview.diagnostics.isEmpty && singlePreview.hasMaskedCells)
+
+        twoDoc.job.twoSided = TwoSidedSetup(flip: .leftRight, bottomZZero: .spoilboard)
+        let twoSidedPreview = try ReliefCompositor.evaluate(model: botModel, document: twoDoc, cache: cache, strictForCAM: false)
+        #expect(!twoSidedPreview.diagnostics.isEmpty && !twoSidedPreview.hasMaskedCells)
     }
 
     @Test func heightfieldMeshZUpUpdateAndWatertightExportMesh() throws {

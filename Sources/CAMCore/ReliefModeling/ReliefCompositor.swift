@@ -222,10 +222,6 @@ public enum ReliefCompositor {
         let grid = composite.grid
         let spec = grid.spec
         let mCols = spec.columns, mRows = spec.rows
-        guard mCols >= 2, mRows >= 2 else {
-            for k in map.depths.indices { map.depths[k] = datum.baseDepth }
-            return map
-        }
 
         let camOriginX = area.min.x, camOriginY = area.min.y
         let invCamCS = 1.0 / cellSize

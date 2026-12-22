@@ -387,4 +387,22 @@ import Testing
         #expect(grid.isMasked(at: iSpike, jSpike))
         #expect(Double(grid.height(at: iSpike, jSpike)) > 0.2)
     }
+
+    @Test func extrudeRoundCornerFanSubdividesOuterArcWithoutHoles() throws {
+        var doc = makeDoc(width: 10, height: 10)
+        // L-rail (1,5)->(5,5)->(5,9), width 4 (radius 2 outer fan), triangular ridge, miterCorners: false at cell 0.01.
+        let rail = Shape(name: "LRail", layerID: doc.defaultLayerID,
+                         paths: [Path(start: Vec2(1, 5), segments: [.line(to: Vec2(5, 5)), .line(to: Vec2(5, 9))])])
+        let ridge = Shape(name: "Ridge", layerID: doc.defaultLayerID,
+                          paths: [Path(start: Vec2(0, 0), segments: [.line(to: Vec2(2.0, 0.5)), .line(to: Vec2(4.0, 0))])])
+        doc.add(rail); doc.add(ridge)
+        let spec = try ReliefGridSpec(bounds: doc.job.materialBounds, cellSize: 0.01, columns: 1000, rows: 1000)
+        let (grid, diags) = try ExtrudeReliefGenerator.generate(
+            source: ExtrudeRelief(driveRailID: rail.id, crossSectionID: ridge.id, stretchToWidth: 4.0, miterCorners: false),
+            componentID: UUID(), componentName: "RoundFan", document: doc, spec: spec, strictForCAM: true
+        )
+        #expect(diags.isEmpty)
+        // Cell (697, 473) has center (6.975, 4.735), radius ~1.9927 from corner (5, 5) — strictly inside the radius-2 fan!
+        #expect(grid.isMasked(at: 697, 473))
+    }
 }

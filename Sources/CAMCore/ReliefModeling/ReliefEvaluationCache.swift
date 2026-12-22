@@ -15,6 +15,7 @@ public final class ReliefEvaluationCache: @unchecked Sendable {
         public var referencedLayers: [Layer]
         public var gridSpec: ReliefGridSpec
         public var units: LengthUnit
+        public var primaryIsTwoSided: Bool
 
         public init(component: ReliefComponent, document: Document, gridSpec: ReliefGridSpec) {
             self.componentID = component.id
@@ -26,6 +27,7 @@ public final class ReliefEvaluationCache: @unchecked Sendable {
             self.referencedLayers = document.layers.filter { layerIDs.contains($0.id) }
             self.gridSpec = gridSpec
             self.units = document.units
+            self.primaryIsTwoSided = (document.job(ofSheet: MaterialSheet.primaryID) ?? document.job).isTwoSided
         }
     }
 

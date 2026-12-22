@@ -92,6 +92,9 @@ public struct Relief3DOperation: ToolpathOperation {
         guard let reliefModel = context.document.reliefModel, reliefModel.hasComponents else {
             throw CAMError.missingModel(ReliefModel.compositeSentinelID)
         }
+        guard context.document.currentSheetID == MaterialSheet.primaryID else {
+            throw CAMError.invalidParameter("Composite 3D relief toolpaths are only supported on the primary material sheet.")
+        }
         guard params.twoSided == nil else {
             throw CAMError.invalidParameter("Two-sided machining is not supported for composite 3D relief models yet.")
         }
@@ -100,7 +103,7 @@ public struct Relief3DOperation: ToolpathOperation {
                                                       cache: nil, strictForCAM: true)
 
         // Default to activeMaskedBounds ONLY when boundaryShapeIDs is empty. When non-empty, fail closed
-        // on missing, parked, keep-out, secondary-sheet, bottom-side, or open boundary vectors.
+        // on missing, parked, keep-out, secondary-sheet, bottom-side, or any open boundary contour.
         let region: [[Vec2]]
         if params.boundaryShapeIDs.isEmpty {
             region = [ReliefRegion.rectangle(composite.activeMaskedBounds)]
@@ -108,12 +111,14 @@ public struct Relief3DOperation: ToolpathOperation {
             var diags: [ReliefDiagnostic] = []
             var resolved: [Shape] = []
             for sid in params.boundaryShapeIDs {
-                if let s = try ReliefGeneratorSupport.resolveShape(
+                guard let s = try ReliefGeneratorSupport.resolveShape(
                     id: sid, in: context.document, componentID: setup.id, componentName: setup.name,
                     role: "boundary", strictForCAM: true, diagnostics: &diags
-                ) {
-                    resolved.append(s)
+                ) else { continue }
+                guard !s.paths.isEmpty, s.paths.allSatisfy(\.isClosed) else {
+                    throw CAMError.invalidParameter("Boundary vector \"\(s.name)\" for \"\(setup.name)\" must be closed.")
                 }
+                resolved.append(s)
             }
             let polys = ReliefRegion.polygons(of: resolved, tolerance: context.tolerance)
             guard !polys.isEmpty else {

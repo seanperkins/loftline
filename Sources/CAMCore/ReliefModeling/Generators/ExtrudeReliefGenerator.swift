@@ -66,8 +66,8 @@ enum ExtrudeReliefGenerator {
         var nv = SafeInt.clampedCeil(max(width, cs) / (0.75 * cs), min: 2, max: maxNV)
         if nuTarget * nv > maxQuads {
             let scale = (Double(maxQuads) / Double(nuTarget * nv)).squareRoot()
-            nuTarget = max(2, SafeInt.clampedFloor(Double(nuTarget) * scale, min: 2, max: maxNU))
-            nv = max(2, SafeInt.clampedFloor(Double(nv) * scale, min: 2, max: maxNV))
+            nuTarget = SafeInt.clampedFloor(Double(nuTarget) * scale, min: 2, max: maxNU)
+            nv = SafeInt.clampedFloor(Double(nv) * scale, min: 2, max: maxNV)
         }
 
         var segNormals: [Vec2] = []
@@ -134,7 +134,10 @@ enum ExtrudeReliefGenerator {
                 var diff = atan2(nCurr.y, nCurr.x) - a0
                 while diff > .pi { diff -= 2 * .pi }
                 while diff < -.pi { diff += 2 * .pi }
-                let fanSteps = SafeInt.clampedCeil(abs(diff) / (.pi / 12.0), min: 1, max: 48)
+                // Subdivide round-corner fans by both angle and outer arc length so outer chords stay <= 0.75 * cs.
+                let angleSteps = SafeInt.clampedCeil(abs(diff) / (.pi / 12.0), min: 1, max: maxNU)
+                let arcSteps = SafeInt.clampedCeil((abs(diff) * halfW) / (0.75 * cs), min: 1, max: maxNU)
+                let fanSteps = max(angleSteps, arcSteps)
                 for f in 1...fanSteps {
                     let ang = a0 + diff * (Double(f) / Double(fanSteps))
                     stations.append((pos: p0, leftVec: Vec2(cos(ang), sin(ang))))
@@ -148,6 +151,15 @@ enum ExtrudeReliefGenerator {
 
         guard stations.count >= 2 else { return (grid, diagnostics) }
 
+        // Account for miter-scaled widths when sizing cross-section sampling `nv`.
+        var maxOffsetScale = 1.0
+        for st in stations {
+            let l = st.leftVec.length
+            if l > maxOffsetScale { maxOffsetScale = l }
+        }
+        let maxCrossWidth = width * maxOffsetScale
+        nv = max(nv, SafeInt.clampedCeil(max(maxCrossWidth, cs) / (0.75 * cs), min: 2, max: maxNV))
+
         // Enforce the 16M quad budget on ACTUAL generated stations (including per-segment steps and fans).
         let actualSteps = stations.count - 1
         let (actualQuads, ovQ) = actualSteps.multipliedReportingOverflow(by: nv)
@@ -156,26 +168,26 @@ enum ExtrudeReliefGenerator {
             if maxNVForSteps >= 2 {
                 nv = min(nv, maxNVForSteps)
             } else {
-                nv = 2
-                let maxStations = max(2, maxQuads / nv + 1)
-                var downsampled: [(pos: Vec2, leftVec: Vec2)] = []
-                downsampled.reserveCapacity(maxStations)
-                let lastIdx = stations.count - 1
-                for k in 0..<maxStations {
-                    let idx = Int((Double(k) / Double(maxStations - 1) * Double(lastIdx)).rounded())
-                    downsampled.append(stations[min(lastIdx, max(0, idx))])
-                }
-                stations = downsampled
+                try ReliefGeneratorSupport.failOrDiagnose(
+                    "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
+                    componentID: componentID, componentName: componentName,
+                    strictForCAM: strictForCAM, diagnostics: &diagnostics
+                )
+                return (grid, diagnostics)
             }
         }
 
-        // Verify actual post-cap worst-case U and V spacing.
+        // Verify actual post-cap worst-case U spacing (centerline AND both outer swept edges) and V spacing.
         var maxActualStepU = 0.0
         for k in 1..<stations.count {
-            let d = stations[k - 1].pos.distance(to: stations[k].pos)
-            if d > maxActualStepU { maxActualStepU = d }
+            let prev = stations[k - 1], curr = stations[k]
+            let dCenter = prev.pos.distance(to: curr.pos)
+            let dLeft = (prev.pos + prev.leftVec * halfW).distance(to: curr.pos + curr.leftVec * halfW)
+            let dRight = (prev.pos - prev.leftVec * halfW).distance(to: curr.pos - curr.leftVec * halfW)
+            let dMax = max(dCenter, max(dLeft, dRight))
+            if dMax > maxActualStepU { maxActualStepU = dMax }
         }
-        let actualStepV = width / Double(nv)
+        let actualStepV = maxCrossWidth / Double(nv)
         if maxActualStepU > 2.0 * cs || actualStepV > 2.0 * cs {
             try ReliefGeneratorSupport.failOrDiagnose(
                 "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",

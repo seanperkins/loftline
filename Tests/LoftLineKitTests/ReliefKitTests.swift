@@ -246,17 +246,49 @@ import Testing
                                                       library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
             #expect(secRes.error != nil)
 
-            // MergeOperation pairing a denied secondary-sheet or bottom-side composite projection with a valid op
-            // MUST fail closed via ToolpathCalculator (never bypass composite guards)!
-            let validOp = AnyOperation.profile(ProfileOperation(
-                setup: OperationSetup(name: "Valid", toolID: ToolLibrary.seeded.tools[0].id, shapeIDs: [topShape.id]),
-                params: ProfileParameters()
-            ))
-            for deniedOp in [botProjOp, secProjOp] {
-                let merged = AnyOperation.merge(try #require(MergeOperation.merging([validOp, deniedOp], name: "MergedBypass")))
-                let mergeRes = ToolpathCalculator.calculate(merged, project: LoftLineProject(document: docWithRelief),
+            // MergeOperation regression (CHAOS-MERGE-TEST + P1-MERGE-GUARD-BYPASS):
+            // Pair each projected profile with an unprojected fresh-ID copy on the SAME vector so
+            // machiningJob(for:) succeeds on the unprojected pair and ONLY the composite guard rejects!
+            for (shapeID, projectedOp) in [(botShape.id, botProjOp), (secShape.id, secProjOp)] {
+                let plainA = AnyOperation.profile(ProfileOperation(
+                    setup: OperationSetup(name: "PlainA", toolID: ToolLibrary.seeded.tools[0].id, shapeIDs: [shapeID]),
+                    params: ProfileParameters()
+                ))
+                let plainB = AnyOperation.profile(ProfileOperation(
+                    setup: OperationSetup(name: "PlainB", toolID: ToolLibrary.seeded.tools[0].id, shapeIDs: [shapeID]),
+                    params: ProfileParameters()
+                ))
+                // Unprojected pair on the same bottom/secondary vector MUST succeed
+                let unprojMerge = AnyOperation.merge(try #require(MergeOperation.merging([plainA, plainB], name: "UnprojMerge")))
+                let unprojRes = ToolpathCalculator.calculate(unprojMerge, project: LoftLineProject(document: docWithRelief),
+                                                             library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
+                #expect(unprojRes.error == nil, "Expected unprojected merge on same vector to succeed, got: \(unprojRes.error ?? "")")
+
+                // Projected child paired with unprojected same-vector sibling MUST fail with composite-specific error
+                let projMerge = AnyOperation.merge(try #require(MergeOperation.merging([plainA, projectedOp], name: "ProjMerge")))
+                let projRes = ToolpathCalculator.calculate(projMerge, project: LoftLineProject(document: docWithRelief),
+                                                           library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
+                #expect(projRes.error?.contains("Composite 3D relief") == true, "Expected composite error, got: \(projRes.error ?? "nil")")
+
+                // Bypass path A: outer .merge holds projectOntoModelID = compositeSentinelID with empty shapeIDs
+                var outerProjMerge = try #require(MergeOperation.merging([plainA], name: "OuterMergeProj"))
+                outerProjMerge.setup.shapeIDs = []
+                outerProjMerge.setup.projectOntoModelID = ReliefModel.compositeSentinelID
+                let outerRes = ToolpathCalculator.calculate(.merge(outerProjMerge), project: LoftLineProject(document: docWithRelief),
                                                             library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
-                #expect(mergeRes.error != nil)
+                #expect(outerRes.error?.contains("Composite 3D relief") == true, "Expected composite error for outer merge, got: \(outerRes.error ?? "nil")")
+
+                // Bypass path B: outer .merge with empty shapeIDs mixes .compositeRelief child + unprojected denied sibling
+                var cParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
+                cParams.roughing.isEnabled = false
+                let compChild = AnyOperation.relief3D(Relief3DOperation(
+                    setup: OperationSetup(name: "CompChild", toolID: ToolLibrary.seeded.tools[3].id), params: cParams
+                ))
+                var mixedMerge = try #require(MergeOperation.merging([compChild, plainA], name: "MixedMerge"))
+                mixedMerge.setup.shapeIDs = []
+                let mixedRes = ToolpathCalculator.calculate(.merge(mixedMerge), project: LoftLineProject(document: docWithRelief),
+                                                            library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
+                #expect(mixedRes.error?.contains("Composite 3D relief") == true, "Expected composite error for mixed merge, got: \(mixedRes.error ?? "nil")")
             }
 
             // Composite relief op with bottom-side or secondary-sheet boundaryShapeIDs fails via ToolpathCalculator

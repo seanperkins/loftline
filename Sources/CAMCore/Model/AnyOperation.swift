@@ -72,6 +72,7 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
     public func generate(in context: CAMContext) throws -> [Toolpath] {
         var ctx = context
         if let o = setup.toolOverride, !o.isEmpty { ctx.toolOverrides[setup.toolID] = o }
+        try validateCompositeScoping(in: ctx.document)
         var tps = try operation.generate(in: ctx)
         // Array copies first, so each copy is projected onto the model where it actually lands.
         if let array = setup.arrayCopy {
@@ -82,19 +83,6 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
         let cleared = startDepth
         if cleared > 0 { for i in tps.indices { tps[i].clearedDepth = cleared } }
         if let modelID = setup.projectOntoModelID, kind != .relief3D {
-            if modelID == ReliefModel.compositeSentinelID {
-                let primaryJob = ctx.document.job(ofSheet: MaterialSheet.primaryID) ?? ctx.document.job
-                for sid in setup.shapeIDs {
-                    guard let shape = ctx.document.shape(id: sid),
-                          let layer = ctx.document.layer(id: shape.layerID) else { continue }
-                    if let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
-                        throw CAMError.invalidParameter("Composite 3D relief projection is only supported on the primary material sheet.")
-                    }
-                    if primaryJob.isTwoSided && layer.side == .bottom {
-                        throw CAMError.invalidParameter("Composite 3D relief projection is only supported on the top side.")
-                    }
-                }
-            }
             // Projection drops every point to the carved surface, which an earlier operation cut
             // away: what the tool enters is the cut it was given, so the drop counts as cleared.
             let before = tps.map(\.minCutZ)
@@ -107,6 +95,35 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
         // A merge's children were noted when they were generated (merges are flattened one level,
         // so a merge never holds a merge).
         return kind == .merge ? tps : Self.notingCutsBeyondTheFlute(tps, in: ctx)
+    }
+
+    private func validateCompositeScoping(in document: Document) throws {
+        func allNodes(_ op: AnyOperation) -> [AnyOperation] {
+            if case .merge(let m) = op { return [op] + m.params.children.flatMap(allNodes) }
+            return [op]
+        }
+        func targetsComposite(_ op: AnyOperation) -> Bool {
+            if case .relief3D(let r) = op, case .compositeRelief = r.params.effectiveTarget { return true }
+            return op.setup.projectOntoModelID == ReliefModel.compositeSentinelID
+        }
+        let nodes = allNodes(self)
+        guard nodes.contains(where: targetsComposite) else { return }
+        guard document.currentSheetID == MaterialSheet.primaryID else {
+            throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the primary material sheet.")
+        }
+        let primaryJob = document.job(ofSheet: MaterialSheet.primaryID) ?? document.job
+        for node in nodes {
+            for sid in node.setup.shapeIDs {
+                guard let shape = document.shape(id: sid),
+                      let layer = document.layer(id: shape.layerID) else { continue }
+                if let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
+                    throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the primary material sheet.")
+                }
+                if primaryJob.isTwoSided && layer.side == .bottom {
+                    throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the top side.")
+                }
+            }
+        }
     }
 
     /// Adds a warning to every toolpath that cuts deeper than its tool's flute length (last, so it

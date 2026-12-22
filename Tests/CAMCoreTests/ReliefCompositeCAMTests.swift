@@ -246,7 +246,28 @@ import Testing
             }
         }
 
-        // Direct CAMCore AnyOperation.generate also rejects secondary-sheet and bottom-side composite projections!
+        // Mixed valid closed outer boundary + nearly-closed open inner contour must ALSO fail closed (never silently dropped)!
+        let outerClosed = Shape(name: "OuterClosed", layerID: doc.defaultLayerID,
+                                paths: [ShapeFactory.rectangle(Rect2(x: 1, y: 1, width: 4, height: 4))])
+        let almostClosed = Shape(name: "AlmostClosed", layerID: doc.defaultLayerID,
+                                 paths: [Path(start: Vec2(2, 2), segments: [
+                                    .line(to: Vec2(4, 2)), .line(to: Vec2(4, 4)),
+                                    .line(to: Vec2(2, 4)), .line(to: Vec2(2, 2.001)),
+                                 ])])
+        doc.shapes.append(contentsOf: [outerClosed, almostClosed])
+        do {
+            var params = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
+            params.roughing.isEnabled = false
+            params.finishing.stepover = 0.1
+            params.boundaryShapeIDs = [outerClosed.id, almostClosed.id]
+            let op = Relief3DOperation(setup: OperationSetup(name: "MixedOpen", toolID: ball.id), params: params)
+            #expect(throws: CAMError.self) {
+                _ = try op.generate(in: CAMContext(document: doc, tools: lib))
+            }
+        }
+
+        // Direct CAMCore AnyOperation.generate rejects secondary-sheet & bottom-side composite projections,
+        // outer .merge composite projections with empty shapeIDs, mixed .merge containers, and active secondary sheets!
         for badProjID in [secShape.id, botShape.id] {
             var setup = OperationSetup(name: "BadProj", toolID: ball.id, shapeIDs: [badProjID])
             setup.projectOntoModelID = ReliefModel.compositeSentinelID
@@ -254,6 +275,48 @@ import Testing
             #expect(throws: CAMError.self) {
                 _ = try op.generate(in: CAMContext(document: doc, tools: lib))
             }
+
+            // Bypass path A: outer .merge holds projectOntoModelID = compositeSentinelID with empty shapeIDs
+            let plainChild = AnyOperation.profile(ProfileOperation(
+                setup: OperationSetup(name: "PlainChild", toolID: ball.id, shapeIDs: [badProjID]),
+                params: ProfileParameters()
+            ))
+            var outerMerge = try #require(MergeOperation.merging([plainChild], name: "OuterMergeProj"))
+            outerMerge.setup.shapeIDs = []
+            outerMerge.setup.projectOntoModelID = ReliefModel.compositeSentinelID
+            #expect(throws: CAMError.self) {
+                _ = try AnyOperation.merge(outerMerge).generate(in: CAMContext(document: doc, tools: lib))
+            }
+
+            // Bypass path B: .merge with empty shapeIDs mixes .compositeRelief child + non-composite denied child
+            var compParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
+            compParams.roughing.isEnabled = false
+            let compChild = AnyOperation.relief3D(Relief3DOperation(setup: OperationSetup(name: "CompChild", toolID: ball.id), params: compParams))
+            var mixedMerge = try #require(MergeOperation.merging([compChild, plainChild], name: "MixedMerge"))
+            mixedMerge.setup.shapeIDs = []
+            #expect(throws: CAMError.self) {
+                _ = try AnyOperation.merge(mixedMerge).generate(in: CAMContext(document: doc, tools: lib))
+            }
+        }
+
+        // Bypass path C: direct CAMCore execution when a secondary sheet is active in context.document
+        var secActiveDoc = doc
+        let primJob = doc.job
+        secActiveDoc.activeSheetID = secSheetID
+        secActiveDoc.activeSheetName = "Sheet 2"
+        secActiveDoc.job = JobSetup(width: 6, height: 6, thickness: 1.5)
+        secActiveDoc.otherSheets = [MaterialSheet(id: MaterialSheet.primaryID, name: "Sheet 1", job: primJob)]
+        var secReliefParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
+        secReliefParams.roughing.isEnabled = false
+        let secReliefOp = Relief3DOperation(setup: OperationSetup(name: "SecActiveRelief", toolID: ball.id), params: secReliefParams)
+        #expect(throws: CAMError.self) {
+            _ = try secReliefOp.generate(in: CAMContext(document: secActiveDoc, tools: lib))
+        }
+        var facingSetup = OperationSetup(name: "SecActiveFacing", toolID: ball.id, shapeIDs: [])
+        facingSetup.projectOntoModelID = ReliefModel.compositeSentinelID
+        let secFacingOp = AnyOperation.facing(FacingOperation(setup: facingSetup, params: FacingParameters()))
+        #expect(throws: CAMError.self) {
+            _ = try secFacingOp.generate(in: CAMContext(document: secActiveDoc, tools: lib))
         }
     }
 }

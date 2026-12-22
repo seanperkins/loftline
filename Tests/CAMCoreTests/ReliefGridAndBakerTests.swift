@@ -72,4 +72,24 @@ import Testing
             }
         }
     }
+
+    @Test func triangleRasterizerPreservesUpperRightBoundaryCells() throws {
+        // A triangle whose minX falls inside the last cell's box (e.g. fi0 = 2.25 for cols = 3) must
+        // rasterize into cell index cols-1 (and symmetrically rows-1 when X/Y are swapped).
+        let meshX = Mesh3D(
+            vertices: [Vec3(1.75, 0.8, 1), Vec3(2, 1, 1), Vec3(1.75, 1.2, 1)],
+            indices: [0, 1, 2]
+        )
+        let modelX = PlacedModel(name: "EdgeX", mesh: meshX, depth: 0.5, zTop: 0)
+        let mapX = try ReliefHeightmap.rasterize(modelX, over: Rect2(x: 0, y: 0, width: 2, height: 2), cellSize: 1.0)
+        #expect(abs(mapX[2, 1] - 0.0) < 1e-6)
+
+        let meshY = Mesh3D(
+            vertices: [Vec3(0.8, 1.75, 1), Vec3(1, 2, 1), Vec3(1.2, 1.75, 1)],
+            indices: [0, 1, 2]
+        )
+        let modelY = PlacedModel(name: "EdgeY", mesh: meshY, depth: 0.5, zTop: 0)
+        let mapY = try ReliefHeightmap.rasterize(modelY, over: Rect2(x: 0, y: 0, width: 2, height: 2), cellSize: 1.0)
+        #expect(abs(mapY[1, 2] - 0.0) < 1e-6)
+    }
 }

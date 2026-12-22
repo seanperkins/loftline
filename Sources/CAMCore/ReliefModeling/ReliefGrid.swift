@@ -65,20 +65,17 @@ public struct ReliefGridSpec: Hashable, Sendable {
         }
         let target = Double(resolution.targetCells)
         let area = bounds.width * bounds.height
-        guard area.isFinite, area > 0 else {
-            throw CAMError.invalidParameter("Primary sheet material area is out of range.")
-        }
         var cs = max(1e-6, (area / target).squareRoot())
         // Ensure neither axis ratio exceeds `maxDimension` before converting to Int (avoids Double->Int trap on extreme aspect ratios).
         let minCSForAxis = max(bounds.width, bounds.height) / Double(Self.maxDimension)
         if cs < minCSForAxis { cs = minCSForAxis }
-        var cols = max(2, SafeInt.clampedCeil(bounds.width / cs, min: 2, max: Self.maxDimension))
-        var rows = max(2, SafeInt.clampedCeil(bounds.height / cs, min: 2, max: Self.maxDimension))
+        var cols = SafeInt.clampedCeil(bounds.width / cs, min: 2, max: Self.maxDimension)
+        var rows = SafeInt.clampedCeil(bounds.height / cs, min: 2, max: Self.maxDimension)
 
         while cols * rows > Self.maxCells {
             cs *= 1.05
-            cols = max(2, SafeInt.clampedCeil(bounds.width / cs, min: 2, max: Self.maxDimension))
-            rows = max(2, SafeInt.clampedCeil(bounds.height / cs, min: 2, max: Self.maxDimension))
+            cols = SafeInt.clampedCeil(bounds.width / cs, min: 2, max: Self.maxDimension)
+            rows = SafeInt.clampedCeil(bounds.height / cs, min: 2, max: Self.maxDimension)
         }
         try self.init(bounds: bounds, cellSize: cs, columns: cols, rows: rows)
     }

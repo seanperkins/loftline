@@ -16,6 +16,9 @@ public enum ReliefProjection {
                                resolution: Double? = nil) throws -> [Toolpath] {
         let res = resolution ?? (context.units == .inch ? 0.01 : 0.25)
         if id == ReliefModel.compositeSentinelID {
+            guard context.document.currentSheetID == MaterialSheet.primaryID else {
+                throw CAMError.invalidParameter("Composite 3D relief projection is only supported on the primary material sheet.")
+            }
             guard let reliefModel = context.document.reliefModel, reliefModel.hasComponents else {
                 throw CAMError.missingModel(id)
             }

@@ -95,6 +95,10 @@ public enum ToolpathCalculator {
     }
 
     private static func compositeScopingError(for op: AnyOperation, in project: LoftLineProject) -> String? {
+        func allNodes(_ o: AnyOperation) -> [AnyOperation] {
+            if case .merge(let m) = o { return [o] + m.params.children.flatMap(allNodes) }
+            return [o]
+        }
         func flattened(_ o: AnyOperation) -> [AnyOperation] {
             if case .merge(let m) = o { return m.params.children.flatMap(flattened) }
             return [o]
@@ -104,32 +108,27 @@ public enum ToolpathCalculator {
             return o.setup.projectOntoModelID == ReliefModel.compositeSentinelID
         }
 
-        let leaves = flattened(op)
-        guard leaves.contains(where: targetsComposite) else { return nil }
+        let nodes = allNodes(op)
+        guard nodes.contains(where: targetsComposite) else { return nil }
 
         let doc = project.document
         var primaryDoc = doc
         if let primaryJob = doc.job(ofSheet: MaterialSheet.primaryID) { primaryDoc.job = primaryJob }
 
-        // Check outer merged/single op sheet & side first.
-        if project.sheetID(of: op) != MaterialSheet.primaryID {
-            return "Composite 3D relief toolpaths and projections are only supported on the primary material sheet."
-        }
-        if project.side(of: op, in: primaryDoc) == .bottom {
-            return "Composite 3D relief toolpaths and projections are only supported on the top side."
+        let leaves = flattened(op)
+        for subject in [op] + leaves {
+            if project.sheetID(of: subject) != MaterialSheet.primaryID {
+                return "Composite 3D relief toolpaths and projections are only supported on the primary material sheet."
+            }
+            if project.side(of: subject, in: primaryDoc) == .bottom {
+                return "Composite 3D relief toolpaths and projections are only supported on the top side."
+            }
         }
 
         let parked = NestSheets.parkedLayerIDs(in: doc)
         let keepOut = Fixtures.keepOutLayerIDs(in: doc)
-
-        for leaf in leaves where targetsComposite(leaf) {
-            if project.sheetID(of: leaf) != MaterialSheet.primaryID {
-                return "Composite 3D relief toolpaths and projections are only supported on the primary material sheet."
-            }
-            if project.side(of: leaf, in: primaryDoc) == .bottom {
-                return "Composite 3D relief toolpaths and projections are only supported on the top side."
-            }
-            if case .relief3D(let r) = leaf, !r.params.boundaryShapeIDs.isEmpty {
+        for leaf in leaves {
+            if case .relief3D(let r) = leaf, case .compositeRelief = r.params.effectiveTarget, !r.params.boundaryShapeIDs.isEmpty {
                 for sid in r.params.boundaryShapeIDs {
                     guard let shape = doc.shape(id: sid) else {
                         return "Composite 3D relief \"\(leaf.setup.name)\" references a missing boundary vector."
@@ -139,14 +138,6 @@ public enum ToolpathCalculator {
                     }
                     if keepOut.contains(shape.layerID) {
                         return "Composite 3D relief \"\(leaf.setup.name)\" references a boundary vector on a clamp / keep-out layer."
-                    }
-                    if let layer = doc.layer(id: shape.layerID) {
-                        if let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
-                            return "Composite 3D relief \"\(leaf.setup.name)\" references a boundary vector on a secondary material sheet."
-                        }
-                        if primaryDoc.job.isTwoSided && layer.side == .bottom {
-                            return "Composite 3D relief \"\(leaf.setup.name)\" references a boundary vector on the bottom side."
-                        }
                     }
                 }
             }
