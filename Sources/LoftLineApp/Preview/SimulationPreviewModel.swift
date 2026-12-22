@@ -7,7 +7,8 @@ import LoftLineKit
 
 /// One rendered simulation state.
 struct SimulationFrame: Sendable {
-    var mesh: HeightfieldMesh
+    /// Updated stock mesh, or `nil` when the stock did not change since the previous frame.
+    var mesh: HeightfieldMesh?
     /// Cutter tip in the material frame (z = -depth) and its toolpath index.
     var tip: Vec3?
     var toolpathIndex: Int?
@@ -21,6 +22,7 @@ actor SimulationEngine {
     private let maxVertices: Int
     private var appearance: StockAppearance
     private let unitsPerInch: Double
+    private var mesh = HeightfieldMesh()
 
     init(player: SimulationPlayer, job: JobSetup, maxVertices: Int, appearance: StockAppearance = .default,
          unitsPerInch: Double = 1) {
@@ -38,14 +40,15 @@ actor SimulationEngine {
     func refine(_ p: Vec3) -> Vec3 { PreviewMeasurement.refined(p, heightfield: player.heightfield) }
 
     func frame(at time: TimeInterval) -> SimulationFrame {
-        player.seek(to: time)
-        let mesh = HeightfieldMesh(heightfield: player.heightfield, thickness: thickness,
-                                   maxVertices: maxVertices, appearance: appearance, unitsPerInch: unitsPerInch)
+        let dirty = player.seekTrackingDirty(to: time)
+        let changed = mesh.update(from: player.heightfield, thickness: thickness, dirty: dirty,
+                                  maxVertices: maxVertices, appearance: appearance, unitsPerInch: unitsPerInch)
+        let updatedMesh: HeightfieldMesh? = changed ? mesh : nil
         guard let pos = player.timeline.toolPosition(at: time) else {
-            return SimulationFrame(mesh: mesh)
+            return SimulationFrame(mesh: updatedMesh)
         }
         let m = coords.material(fromMachine: pos.point)
-        return SimulationFrame(mesh: mesh, tip: Vec3(m.xy, z: -m.depth), toolpathIndex: pos.toolpathIndex)
+        return SimulationFrame(mesh: updatedMesh, tip: Vec3(m.xy, z: -m.depth), toolpathIndex: pos.toolpathIndex)
     }
 }
 
@@ -424,7 +427,7 @@ final class SimulationPreviewModel: ObservableObject {
 
     private func apply(_ frame: SimulationFrame) {
         lastFrame = frame
-        stockScene.updateStock(frame.mesh)
+        if let mesh = frame.mesh { stockScene.updateStock(mesh) }
         activeToolpathName = frame.toolpathIndex.flatMap { toolpaths.indices.contains($0) ? toolpaths[$0].name : nil }
         applyTool()
     }

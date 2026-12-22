@@ -126,8 +126,44 @@ final class StockScene {
         }
     }
 
+    private var cachedIndexCount = 0
+    private var cachedVertexCount = 0
+    private var cachedIndexElement: SCNGeometryElement?
+    private var cachedMaterial: SCNMaterial?
+    private var cachedShininess: Double = -1
+
     func updateStock(_ mesh: HeightfieldMesh) {
-        stockNode.geometry = Self.geometry(from: mesh, shininess: shininess)
+        if cachedIndexElement == nil || cachedIndexCount != mesh.indices.count || cachedVertexCount != mesh.vertexCount {
+            let indexData = mesh.indices.withUnsafeBufferPointer { Data(buffer: $0) }
+            cachedIndexElement = SCNGeometryElement(data: indexData, primitiveType: .triangles,
+                                                    primitiveCount: mesh.triangleCount,
+                                                    bytesPerIndex: MemoryLayout<UInt32>.size)
+            cachedIndexCount = mesh.indices.count
+            cachedVertexCount = mesh.vertexCount
+        }
+        if cachedMaterial == nil || cachedShininess != shininess {
+            let m = SCNMaterial()
+            m.diffuse.contents = NSColor.white // multiplied by the vertex colours
+            m.specular.contents = NSColor(calibratedWhite: CGFloat(min(max(shininess, 0), 1)), alpha: 1)
+            m.shininess = CGFloat(0.1 + 0.6 * min(max(shininess, 0), 1))
+            m.lightingModel = .blinn
+            m.isDoubleSided = true
+            cachedMaterial = m
+            cachedShininess = shininess
+        }
+        let n = mesh.vertexCount
+        func source(_ values: [Float], _ semantic: SCNGeometrySource.Semantic) -> SCNGeometrySource {
+            let data = values.withUnsafeBufferPointer { Data(buffer: $0) }
+            return SCNGeometrySource(data: data, semantic: semantic, vectorCount: n,
+                                     usesFloatComponents: true, componentsPerVector: 3,
+                                     bytesPerComponent: MemoryLayout<Float>.size, dataOffset: 0,
+                                     dataStride: 3 * MemoryLayout<Float>.size)
+        }
+        let geo = SCNGeometry(sources: [source(mesh.positions, .vertex), source(mesh.normals, .normal),
+                                        source(mesh.colors, .color)],
+                              elements: [cachedIndexElement!])
+        geo.materials = [cachedMaterial!]
+        stockNode.geometry = geo
     }
 
     /// Shows the cutter with its tip at material-frame `tip` (depth below top as negative z).

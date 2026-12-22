@@ -717,6 +717,7 @@ public struct CoreFailure: LocalizedError {
 /// The material-removal simulation for the 3D preview: the same player and mesh as the Mac's, sent as base64 little-endian arrays.
 final class CoreSimulation {
     private var player: SimulationPlayer
+    private var cachedMesh = HeightfieldMesh()
     private let thickness: Double
     private let unitsPerInch: Double
     private let appearance: StockAppearance
@@ -762,9 +763,10 @@ final class CoreSimulation {
     let summary: Summary
 
     func frame(at time: Double, maxVertices: Int) -> Frame {
-        player.seek(to: time)
-        let mesh = HeightfieldMesh(heightfield: player.heightfield, thickness: thickness, maxVertices: maxVertices,
-                                   appearance: appearance, unitsPerInch: unitsPerInch)
+        let dirty = player.seekTrackingDirty(to: time)
+        cachedMesh.update(from: player.heightfield, thickness: thickness, dirty: dirty,
+                          maxVertices: maxVertices, appearance: appearance, unitsPerInch: unitsPerInch)
+        let mesh = cachedMesh
         var tip: [Double]?, index: Int?
         if let pos = player.timeline.toolPosition(at: time) {
             let m = coords.material(fromMachine: pos.point)
