@@ -5,6 +5,26 @@ import Foundation
 /// Material frame: cell (i, j) covers x = i*cellSize..., y = j*cellSize... from the material's
 /// lower-left. Values are DEPTH below the original material top (0 = untouched).
 public struct Heightfield: Hashable, Sendable {
+    /// Inclusive cell-index bounding box of modified cells.
+    public struct CellRect: Hashable, Sendable {
+        public var minI: Int
+        public var maxI: Int
+        public var minJ: Int
+        public var maxJ: Int
+
+        public init(minI: Int, maxI: Int, minJ: Int, maxJ: Int) {
+            self.minI = minI; self.maxI = maxI; self.minJ = minJ; self.maxJ = maxJ
+        }
+
+        @inline(__always)
+        public mutating func formUnion(_ other: CellRect) {
+            if other.minI < minI { minI = other.minI }
+            if other.maxI > maxI { maxI = other.maxI }
+            if other.minJ < minJ { minJ = other.minJ }
+            if other.maxJ > maxJ { maxJ = other.maxJ }
+        }
+    }
+
     public let columns: Int
     public let rows: Int
     public let cellSize: Double

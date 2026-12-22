@@ -122,8 +122,69 @@ public struct StockAppearance: Hashable, Sendable {
         let wave = 0.9 * sin(x / s * 0.21) + 0.35 * sin(x / s * 0.057 + y / s * 0.13)
         let phase = (y + depth * 0.6) / s + wave
         let ring = 0.5 + 0.5 * sin(phase * 2 * .pi)
-        let latewood = pow(ring, 6) // thin dark lines
+        let r2 = ring * ring
+        let latewood = r2 * r2 * r2 // ring^6, thin dark lines
         let f = Float(1 - grain * (0.35 * (1 - ring) + 1.4 * latewood))
         return RGBColor(c.r * f, c.g * f, c.b * f)
+    }
+
+    /// Precomputed 1D trig tables for evaluating wood grain over a separable (gx, gy) mesh grid
+    /// with a single `sinf` per vertex instead of 3 `sin` + `pow`.
+    struct GrainGridTables: Sendable {
+        let enabled: Bool
+        let grainF: Float
+        let depthScale: Float
+        let w1: [Float]      // 0.9 * sin(gx / s * 0.21)
+        let sinAx: [Float]   // sin(gx / s * 0.057)
+        let cosAx: [Float]   // cos(gx / s * 0.057)
+        let sinBy: [Float]   // sin(gy / s * 0.13)
+        let cosBy: [Float]   // cos(gy / s * 0.13)
+        let yOverS: [Float]  // gy / s
+
+        init(appearance: StockAppearance, gx: [Float], gy: [Float], unitsPerInch: Double) {
+            guard appearance.grain > 0, appearance.grainSpacingInch > 0 else {
+                enabled = false; grainF = 0; depthScale = 0
+                w1 = []; sinAx = []; cosAx = []; sinBy = []; cosBy = []; yOverS = []
+                return
+            }
+            enabled = true
+            grainF = Float(appearance.grain)
+            let s = appearance.grainSpacingInch * max(unitsPerInch, 1e-9)
+            let invS = 1.0 / s
+            depthScale = Float(0.6 * invS)
+            let nx = gx.count, ny = gy.count
+            var w1 = [Float](repeating: 0, count: nx)
+            var sinAx = [Float](repeating: 0, count: nx)
+            var cosAx = [Float](repeating: 0, count: nx)
+            for k in 0..<nx {
+                let xs = Double(gx[k]) * invS
+                w1[k] = Float(0.9 * sin(xs * 0.21))
+                let ax = xs * 0.057
+                sinAx[k] = Float(sin(ax))
+                cosAx[k] = Float(cos(ax))
+            }
+            var sinBy = [Float](repeating: 0, count: ny)
+            var cosBy = [Float](repeating: 0, count: ny)
+            var yOverS = [Float](repeating: 0, count: ny)
+            for l in 0..<ny {
+                let ys = Double(gy[l]) * invS
+                yOverS[l] = Float(ys)
+                let by = ys * 0.13
+                sinBy[l] = Float(sin(by))
+                cosBy[l] = Float(cos(by))
+            }
+            self.w1 = w1; self.sinAx = sinAx; self.cosAx = cosAx
+            self.sinBy = sinBy; self.cosBy = cosBy; self.yOverS = yOverS
+        }
+
+        @inline(__always)
+        func factor(k: Int, l: Int, depth: Float) -> Float {
+            let wave = w1[k] + 0.35 * (sinAx[k] * cosBy[l] + cosAx[k] * sinBy[l])
+            let phase = yOverS[l] + depth * depthScale + wave
+            let ring = 0.5 + 0.5 * sinf(phase * (2.0 * Float.pi))
+            let r2 = ring * ring
+            let latewood = r2 * r2 * r2
+            return 1.0 - grainF * (0.35 * (1.0 - ring) + 1.4 * latewood)
+        }
     }
 }
