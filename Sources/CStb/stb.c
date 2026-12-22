@@ -1,6 +1,79 @@
 #include "CStb.h"
 #include <stdlib.h>
 
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+static size_t cstb_usable_size(void *p) { return p ? malloc_size(p) : 0; }
+#elif defined(_WIN32)
+#include <malloc.h>
+static size_t cstb_usable_size(void *p) { return p ? _msize(p) : 0; }
+#elif defined(__linux__) || defined(__GLIBC__)
+#include <malloc.h>
+static size_t cstb_usable_size(void *p) { return p ? malloc_usable_size(p) : 0; }
+#else
+static size_t cstb_usable_size(void *p) { (void)p; return 0; }
+#endif
+
+// Thread-local cumulative live-byte budget for stb_image decodes.
+// Returned pointers are unmodified malloc pointers so cstb_free stays plain free().
+#if defined(_MSC_VER)
+static __declspec(thread) size_t g_stbi_budget = 0;
+static __declspec(thread) size_t g_stbi_live = 0;
+#else
+static _Thread_local size_t g_stbi_budget = 0;
+static _Thread_local size_t g_stbi_live = 0;
+#endif
+
+static void *cstb_stbi_malloc(size_t sz) {
+    if (g_stbi_budget > 0) {
+        if (sz > g_stbi_budget || g_stbi_live > g_stbi_budget - sz) return NULL;
+    }
+    void *p = malloc(sz);
+    if (!p) return NULL;
+    if (g_stbi_budget > 0) {
+        size_t actual = cstb_usable_size(p);
+        if (actual < sz) actual = sz;
+        if (actual > g_stbi_budget || g_stbi_live > g_stbi_budget - actual) {
+            free(p);
+            return NULL;
+        }
+        g_stbi_live += actual;
+    }
+    return p;
+}
+
+static void *cstb_stbi_realloc_sized(void *p, size_t oldsz, size_t newsz) {
+    if (!p) return cstb_stbi_malloc(newsz);
+    size_t old_actual = cstb_usable_size(p);
+    if (old_actual == 0) old_actual = oldsz;
+    if (g_stbi_budget > 0) {
+        size_t base_live = g_stbi_live >= old_actual ? (g_stbi_live - old_actual) : 0;
+        if (newsz > g_stbi_budget || base_live > g_stbi_budget - newsz) return NULL;
+    }
+    void *q = realloc(p, newsz);
+    if (!q) return NULL;
+    if (g_stbi_budget > 0) {
+        size_t new_actual = cstb_usable_size(q);
+        if (new_actual < newsz) new_actual = newsz;
+        size_t base_live = g_stbi_live >= old_actual ? (g_stbi_live - old_actual) : 0;
+        g_stbi_live = base_live + new_actual;
+    }
+    return q;
+}
+
+static void cstb_stbi_free(void *p) {
+    if (!p) return;
+    if (g_stbi_budget > 0) {
+        size_t actual = cstb_usable_size(p);
+        g_stbi_live = (g_stbi_live >= actual) ? (g_stbi_live - actual) : 0;
+    }
+    free(p);
+}
+
+#define STBI_MALLOC(sz) cstb_stbi_malloc(sz)
+#define STBI_REALLOC_SIZED(p, oldsz, newsz) cstb_stbi_realloc_sized(p, oldsz, newsz)
+#define STBI_FREE(p) cstb_stbi_free(p)
+
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_HDR
 #define STBI_NO_LINEAR
@@ -14,9 +87,38 @@
 #define STB_TRUETYPE_IMPLEMENTATION
 #include "stb_truetype.h"
 
+int cstb_image_info(const unsigned char *data, int length, int *width, int *height, int *channels) {
+    if (!data || length <= 0) return 0;
+    return stbi_info_from_memory(data, length, width, height, channels);
+}
+
 unsigned char *cstb_image_load(const unsigned char *data, int length, int *width, int *height) {
     int channels = 0;
+    g_stbi_budget = 0;
+    g_stbi_live = 0;
     return stbi_load_from_memory(data, length, width, height, &channels, 4);
+}
+
+unsigned char *cstb_image_load_rgba_bounded(const unsigned char *data, int length, int *width, int *height, size_t max_alloc_bytes) {
+    if (!data || length <= 0 || max_alloc_bytes == 0) return NULL;
+    int channels = 0;
+    g_stbi_budget = max_alloc_bytes;
+    g_stbi_live = 0;
+    unsigned char *out = stbi_load_from_memory(data, length, width, height, &channels, 4);
+    g_stbi_budget = 0;
+    g_stbi_live = 0;
+    return out;
+}
+
+uint16_t *cstb_image_load_16_bounded(const unsigned char *data, int length, int *width, int *height, size_t max_alloc_bytes) {
+    if (!data || length <= 0 || max_alloc_bytes == 0) return NULL;
+    int channels = 0;
+    g_stbi_budget = max_alloc_bytes;
+    g_stbi_live = 0;
+    stbi_us *out = stbi_load_16_from_memory(data, length, width, height, &channels, 4);
+    g_stbi_budget = 0;
+    g_stbi_live = 0;
+    return (uint16_t *)out;
 }
 
 unsigned char *cstb_png_encode(const unsigned char *rgba, int width, int height, int *length) {
