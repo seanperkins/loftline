@@ -22,15 +22,60 @@ public extension ReliefHeightmap {
         }
         var result = [Double](repeating: .infinity, count: columns * rows)
         var rowMin = [Double](repeating: 0, count: columns * rows)
-        for (w, djs) in widths {
-            for j in 0..<rows {
-                Self.slidingMin(depths, from: j * columns, count: columns, halfWidth: w, into: &rowMin)
-            }
-            for j in 0..<rows {
-                for dj in djs {
-                    for jj in dj == 0 ? [j] : [j - dj, j + dj] where jj >= 0 && jj < rows {
-                        let a = j * columns, b = jj * columns
-                        for i in 0..<columns where rowMin[b + i] < result[a + i] { result[a + i] = rowMin[b + i] }
+        let cols = columns, totalRows = rows
+        let rowBlocks = totalRows >= 64 ? min(16, max(1, totalRows / 32)) : 1
+        let blockH = (totalRows + rowBlocks - 1) / rowBlocks
+
+        depths.withUnsafeBufferPointer { srcBuf in
+            rowMin.withUnsafeMutableBufferPointer { rmBuf in
+                result.withUnsafeMutableBufferPointer { resBuf in
+                    let srcPtr = SendablePointer(srcBuf.baseAddress!)
+                    let rmPtr = SendableMutablePointer(rmBuf.baseAddress!)
+                    let resPtr = SendableMutablePointer(resBuf.baseAddress!)
+                    for (w, djs) in widths {
+                        let widthVal = w
+                        parallelFor(rowBlocks) { block in
+                            let j0 = block * blockH
+                            let j1 = min(totalRows, j0 + blockH)
+                            var deque = [Int](repeating: 0, count: cols)
+                            for j in j0..<j1 {
+                                Self.slidingMin(srcPtr, from: j * cols, count: cols, halfWidth: widthVal,
+                                                deque: &deque, into: rmPtr)
+                            }
+                        }
+                        let djList = djs
+                        parallelFor(rowBlocks) { block in
+                            let j0 = block * blockH
+                            let j1 = min(totalRows, j0 + blockH)
+                            for j in j0..<j1 {
+                                let a = j * cols
+                                for dj in djList {
+                                    if dj == 0 {
+                                        for i in 0..<cols {
+                                            let v = rmPtr[a + i]
+                                            if v < resPtr[a + i] { resPtr[a + i] = v }
+                                        }
+                                    } else {
+                                        let lo = j - dj
+                                        if lo >= 0 {
+                                            let b = lo * cols
+                                            for i in 0..<cols {
+                                                let v = rmPtr[b + i]
+                                                if v < resPtr[a + i] { resPtr[a + i] = v }
+                                            }
+                                        }
+                                        let hi = j + dj
+                                        if hi < totalRows {
+                                            let b = hi * cols
+                                            for i in 0..<cols {
+                                                let v = rmPtr[b + i]
+                                                if v < resPtr[a + i] { resPtr[a + i] = v }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -40,21 +85,22 @@ public extension ReliefHeightmap {
     }
 
     /// `out[start + i] = min(a[start + max(0, i - w) ... start + min(n - 1, i + w)])` (monotone deque).
-    private static func slidingMin(_ a: [Double], from start: Int, count n: Int, halfWidth w: Int,
-                                   into out: inout [Double]) {
-        var deque = [Int](repeating: 0, count: n)
+    private static func slidingMin(_ a: SendablePointer<Double>, from start: Int, count n: Int, halfWidth w: Int,
+                                   deque: inout [Int], into out: SendableMutablePointer<Double>) {
         var head = 0, tail = 0
         var next = 0 // next index to push
-        for i in 0..<n {
-            let hi = min(n - 1, i + w)
-            while next <= hi {
-                let v = a[start + next]
-                while tail > head, a[start + deque[tail - 1]] >= v { tail -= 1 }
-                deque[tail] = next; tail += 1
-                next += 1
+        deque.withUnsafeMutableBufferPointer { dq in
+            for i in 0..<n {
+                let hi = min(n - 1, i + w)
+                while next <= hi {
+                    let v = a[start + next]
+                    while tail > head, a[start + dq[tail - 1]] >= v { tail -= 1 }
+                    dq[tail] = next; tail += 1
+                    next += 1
+                }
+                while dq[head] < i - w { head += 1 }
+                out[start + i] = a[start + dq[head]]
             }
-            while deque[head] < i - w { head += 1 }
-            out[start + i] = a[start + deque[head]]
         }
     }
 }

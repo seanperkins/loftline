@@ -55,35 +55,101 @@ enum ReliefRest {
         return out
     }
 
+    private struct OffsetEntry: Sendable {
+        let di: Int, dj: Int, h: Double
+    }
+
     /// `deepest == false`: drop depth of the cutter at every cell, min over offsets of
     /// `v[c + o] + h(o)`. `deepest == true`: envelope of tool tips `v`, max over offsets of
     /// `v[c + o] - h(o)`. Cells outside the grid are ignored.
+    ///
+    /// Cache-blocked across horizontal row bands and parallelised across cores with SIMD2<Double>
+    /// so each band's working slice stays hot in L1/L2 cache instead of streaming the full grid
+    /// once per offset.
     static func sweep(_ v: [Double], cols: Int, rows: Int, offsets: [(di: Int, dj: Int, h: Double)],
                       deepest: Bool) -> [Double] {
-        var out = [Double](repeating: deepest ? -.infinity : .infinity, count: v.count)
-        v.withUnsafeBufferPointer { src in
-            out.withUnsafeMutableBufferPointer { dst in
-                for o in offsets {
-                    let i0 = max(0, -o.di), i1 = min(cols, cols - o.di)
-                    let j0 = max(0, -o.dj), j1 = min(rows, rows - o.dj)
-                    guard i0 < i1, j0 < j1 else { continue }
-                    let shift = o.dj * cols + o.di
-                    for j in j0..<j1 {
-                        let row = j * cols
-                        if deepest {
-                            for c in (row + i0)..<(row + i1) {
-                                let cand = src[c + shift] - o.h
-                                if cand > dst[c] { dst[c] = cand }
+        guard cols > 0, rows > 0, !offsets.isEmpty else {
+            return [Double](repeating: deepest ? -.infinity : .infinity, count: v.count)
+        }
+        let entries = offsets.map { OffsetEntry(di: $0.di, dj: $0.dj, h: $0.h) }
+        let out = [Double](unsafeUninitializedCapacity: v.count) { buf, initializedCount in
+            let initVal: Double = deepest ? -.infinity : .infinity
+            let dstPtr = SendableMutablePointer(buf.baseAddress!)
+            v.withUnsafeBufferPointer { srcBuf in
+                let srcPtr = SendablePointer(srcBuf.baseAddress!)
+                // Choose row block height so each block's destination rows fit comfortably in L1/L2 (~64 KB).
+                let blockRows = max(8, min(64, max(1, 8192 / max(cols, 1))))
+                let numBlocks = (rows + blockRows - 1) / blockRows
+                parallelFor(numBlocks) { block in
+                    let jStart = block * blockRows
+                    let jEnd = min(rows, jStart + blockRows)
+                    // Initialise this block's rows once while hot in cache.
+                    let startIdx = jStart * cols
+                    let endIdx = jEnd * cols
+                    for idx in startIdx..<endIdx { dstPtr[idx] = initVal }
+
+                    if deepest {
+                        for o in entries {
+                            let i0 = max(0, -o.di), i1 = min(cols, cols - o.di)
+                            let r0 = max(jStart, -o.dj), r1 = min(jEnd, rows - o.dj)
+                            guard i0 < i1, r0 < r1 else { continue }
+                            let shift = o.dj * cols + o.di
+                            let h = o.h
+                            let hVec = SIMD4<Double>(repeating: h)
+                            for j in r0..<r1 {
+                                let row = j * cols
+                                var c = row + i0
+                                let cEnd = row + i1
+                                let cVecEnd = cEnd - 3
+                                while c < cVecEnd {
+                                    let sp = srcPtr.pointer + (c + shift)
+                                    let dp = dstPtr.pointer + c
+                                    let s = SIMD4<Double>(sp[0], sp[1], sp[2], sp[3]) - hVec
+                                    let d = SIMD4<Double>(dp[0], dp[1], dp[2], dp[3])
+                                    let m = pointwiseMax(d, s)
+                                    dp[0] = m[0]; dp[1] = m[1]; dp[2] = m[2]; dp[3] = m[3]
+                                    c += 4
+                                }
+                                while c < cEnd {
+                                    let cand = srcPtr[c + shift] - h
+                                    if cand > dstPtr[c] { dstPtr[c] = cand }
+                                    c += 1
+                                }
                             }
-                        } else {
-                            for c in (row + i0)..<(row + i1) {
-                                let cand = src[c + shift] + o.h
-                                if cand < dst[c] { dst[c] = cand }
+                        }
+                    } else {
+                        for o in entries {
+                            let i0 = max(0, -o.di), i1 = min(cols, cols - o.di)
+                            let r0 = max(jStart, -o.dj), r1 = min(jEnd, rows - o.dj)
+                            guard i0 < i1, r0 < r1 else { continue }
+                            let shift = o.dj * cols + o.di
+                            let h = o.h
+                            let hVec = SIMD4<Double>(repeating: h)
+                            for j in r0..<r1 {
+                                let row = j * cols
+                                var c = row + i0
+                                let cEnd = row + i1
+                                let cVecEnd = cEnd - 3
+                                while c < cVecEnd {
+                                    let sp = srcPtr.pointer + (c + shift)
+                                    let dp = dstPtr.pointer + c
+                                    let s = SIMD4<Double>(sp[0], sp[1], sp[2], sp[3]) + hVec
+                                    let d = SIMD4<Double>(dp[0], dp[1], dp[2], dp[3])
+                                    let m = pointwiseMin(d, s)
+                                    dp[0] = m[0]; dp[1] = m[1]; dp[2] = m[2]; dp[3] = m[3]
+                                    c += 4
+                                }
+                                while c < cEnd {
+                                    let cand = srcPtr[c + shift] + h
+                                    if cand < dstPtr[c] { dstPtr[c] = cand }
+                                    c += 1
+                                }
                             }
                         }
                     }
                 }
             }
+            initializedCount = v.count
         }
         return out
     }
