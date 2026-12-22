@@ -17,35 +17,35 @@
     "layers" : [
       {
         "colorHex" : "#000000",
-        "id" : "B10D7970-C0AA-40F8-BE7C-F0114347B48C",
+        "id" : "46CD8172-184D-4798-A1C7-1A4F49ACEBAA",
         "isLocked" : false,
         "isVisible" : true,
         "name" : "Layer 1"
       },
       {
         "colorHex" : "#E5484D",
-        "id" : "BC64A217-528E-4190-82FF-8574861249EB",
+        "id" : "8E370770-FAFB-4ABD-BB82-DF2695508061",
         "isLocked" : false,
         "isVisible" : true,
         "name" : "Outline"
       },
       {
         "colorHex" : "#30A46C",
-        "id" : "B885D696-8049-4582-A230-F2544E387741",
+        "id" : "2EA79146-6A8A-47CE-B809-206C5DFE1F85",
         "isLocked" : false,
         "isVisible" : true,
         "name" : "Pocket"
       },
       {
         "colorHex" : "#F76B15",
-        "id" : "C47A4DC9-6299-4B8A-8687-A8500BA1409D",
+        "id" : "4DEDA5E3-0FEF-4D22-BF20-BC3939FD2319",
         "isLocked" : false,
         "isVisible" : true,
         "name" : "Text"
       },
       {
         "colorHex" : "#8E4EC6",
-        "id" : "D00D0310-249E-4BBF-AFD5-BA2365DBAD8E",
+        "id" : "4C624A58-8B3F-469E-AE82-0B5118D91ECD",
         "isLocked" : false,
         "isVisible" : true,
         "name" : "Drill"
@@ -57,9 +57,9 @@
     "name" : "Untitled",
     "shapes" : [
       {
-        "id" : "D75A08BE-6D98-4D8C-93D9-1332ACCE565D",
+        "id" : "50537FE5-6B1C-4E16-9395-1CA9A26D08EB",
         "isLocked" : false,
-        "layerID" : "BC64A217-528E-4190-82FF-8574861249EB",
+        "layerID" : "8E370770-FAFB-4ABD-BB82-DF2695508061",
         "name" : "Outline",
         "origin" : {
           "imported" : {
@@ -163,9 +163,9 @@
         ]
       },
       {
-        "id" : "91135125-F32E-4F12-A1A7-67B943492426",
+        "id" : "5E43CE0C-1F80-4421-9547-76284E80AD9E",
         "isLocked" : false,
-        "layerID" : "B885D696-8049-4582-A230-F2544E387741",
+        "layerID" : "2EA79146-6A8A-47CE-B809-206C5DFE1F85",
         "name" : "Panel",
         "origin" : {
           "imported" : {
@@ -269,9 +269,9 @@
         ]
       },
       {
-        "id" : "F450BD94-8E9A-4D7C-A8CA-7E5D06B8A67B",
+        "id" : "1F485064-229A-4EB8-813B-0D051F0C2F13",
         "isLocked" : false,
-        "layerID" : "C47A4DC9-6299-4B8A-8687-A8500BA1409D",
+        "layerID" : "4DEDA5E3-0FEF-4D22-BF20-BC3939FD2319",
         "name" : "LOFTLINE",
         "origin" : {
           "imported" : {
@@ -1011,9 +1011,9 @@
         ]
       },
       {
-        "id" : "F78EF973-2AFA-4BD4-A369-F7F6BE580AAF",
+        "id" : "7ABF4E7A-9B5F-4AF4-9983-64CA3F1A4D53",
         "isLocked" : false,
-        "layerID" : "D00D0310-249E-4BBF-AFD5-BA2365DBAD8E",
+        "layerID" : "4C624A58-8B3F-469E-AE82-0B5118D91ECD",
         "name" : "Hole",
         "origin" : {
           "imported" : {
@@ -1059,9 +1059,9 @@
         ]
       },
       {
-        "id" : "57630F91-5B5C-4AE6-BB38-D0156446449A",
+        "id" : "9D370A68-811A-4C91-94D7-85453475942F",
         "isLocked" : false,
-        "layerID" : "D00D0310-249E-4BBF-AFD5-BA2365DBAD8E",
+        "layerID" : "4C624A58-8B3F-469E-AE82-0B5118D91ECD",
         "name" : "Hole",
         "origin" : {
           "imported" : {
@@ -1107,9 +1107,9 @@
         ]
       },
       {
-        "id" : "5132FE21-90D6-49F4-8325-DA6C2CCF56F2",
+        "id" : "21C97948-9025-4313-AE23-E66AB36578F7",
         "isLocked" : false,
-        "layerID" : "D00D0310-249E-4BBF-AFD5-BA2365DBAD8E",
+        "layerID" : "4C624A58-8B3F-469E-AE82-0B5118D91ECD",
         "name" : "Hole",
         "origin" : {
           "imported" : {
@@ -1155,9 +1155,9 @@
         ]
       },
       {
-        "id" : "24B3E4ED-B8C3-4F4A-8464-963E9238FBB2",
+        "id" : "36337CBA-0144-4BED-8420-711228E41D95",
         "isLocked" : false,
-        "layerID" : "D00D0310-249E-4BBF-AFD5-BA2365DBAD8E",
+        "layerID" : "4C624A58-8B3F-469E-AE82-0B5118D91ECD",
         "name" : "Hole",
         "origin" : {
           "imported" : {
@@ -1203,9 +1203,9 @@
         ]
       },
       {
-        "id" : "0BEBB1B7-A634-4A04-996C-B454E8479353",
+        "id" : "666C3A29-A950-4EF0-99FA-EDEB15707F35",
         "isLocked" : false,
-        "layerID" : "D00D0310-249E-4BBF-AFD5-BA2365DBAD8E",
+        "layerID" : "4C624A58-8B3F-469E-AE82-0B5118D91ECD",
         "name" : "Hole",
         "origin" : {
           "imported" : {
@@ -1253,7 +1253,7 @@
     ],
     "units" : "inch"
   },
-  "formatVersion" : 3,
+  "formatVersion" : 4,
   "machineInferredFor" : "avid-pro6096-mach4-inch",
   "machineSnapshot" : {
     "id" : "avid-pro6096",
@@ -1301,11 +1301,11 @@
             }
           },
           "setup" : {
-            "id" : "74B72E2C-7385-468A-8857-707D07AED49F",
+            "id" : "C35B0748-D918-45D0-B501-EE8F5B15CA3D",
             "isEnabled" : true,
             "name" : "Pocket 1",
             "shapeIDs" : [
-              "91135125-F32E-4F12-A1A7-67B943492426"
+              "5E43CE0C-1F80-4421-9547-76284E80AD9E"
             ],
             "toolID" : "00000000-0000-4000-8000-000000000001"
           }
@@ -1331,11 +1331,11 @@
             "useVectorStartPoints" : false
           },
           "setup" : {
-            "id" : "832AE793-26F9-43B1-8AC3-B109786E5187",
+            "id" : "28E8E1BF-D194-4465-8EDC-660966D4F684",
             "isEnabled" : true,
             "name" : "V-Carve 1",
             "shapeIDs" : [
-              "F450BD94-8E9A-4D7C-A8CA-7E5D06B8A67B"
+              "1F485064-229A-4EB8-813B-0D051F0C2F13"
             ],
             "toolID" : "00000000-0000-4000-8000-000000000006"
           }
@@ -1353,15 +1353,15 @@
             "startDepth" : 0
           },
           "setup" : {
-            "id" : "AB87B330-3014-41FC-BAE2-0B2B354F0F66",
+            "id" : "1851ABE6-1F0A-461F-A609-31E2988D7A6D",
             "isEnabled" : true,
             "name" : "Drilling 1",
             "shapeIDs" : [
-              "F78EF973-2AFA-4BD4-A369-F7F6BE580AAF",
-              "57630F91-5B5C-4AE6-BB38-D0156446449A",
-              "5132FE21-90D6-49F4-8325-DA6C2CCF56F2",
-              "24B3E4ED-B8C3-4F4A-8464-963E9238FBB2",
-              "0BEBB1B7-A634-4A04-996C-B454E8479353"
+              "7ABF4E7A-9B5F-4AF4-9983-64CA3F1A4D53",
+              "9D370A68-811A-4C91-94D7-85453475942F",
+              "21C97948-9025-4313-AE23-E66AB36578F7",
+              "36337CBA-0144-4BED-8420-711228E41D95",
+              "666C3A29-A950-4EF0-99FA-EDEB15707F35"
             ],
             "toolID" : "00000000-0000-4000-8000-000000000009"
           }
@@ -1402,11 +1402,11 @@
             }
           },
           "setup" : {
-            "id" : "F868241C-02E3-4E41-90D3-CDEF4C0A2645",
+            "id" : "C3ABC079-90BE-4AD3-B926-13BD592EC64A",
             "isEnabled" : true,
             "name" : "Profile 1",
             "shapeIDs" : [
-              "D75A08BE-6D98-4D8C-93D9-1332ACCE565D"
+              "50537FE5-6B1C-4E16-9395-1CA9A26D08EB"
             ],
             "toolID" : "00000000-0000-4000-8000-000000000001"
           }
