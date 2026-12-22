@@ -26,9 +26,14 @@ public struct SimulationTimeline: Sendable {
                 arcTolerance: Double = 0.001, motion: MachineMotion = .instant) {
         // Pass 1: flatten every move into pieces, remembering pauses (dwells, tool changes)
         // that come before each piece.
+        let totalMoves = toolpaths.reduce(0) { $0 + $1.moves.count }
         var segs: [(toolpath: Int, seg: MotionSegment)] = []
         var pieces: [MotionPlanner.Piece] = []
         var pauseBefore: [TimeInterval] = []
+        segs.reserveCapacity(totalMoves)
+        pieces.reserveCapacity(totalMoves)
+        pauseBefore.reserveCapacity(totalMoves)
+        var arcScratch: [MotionSegment] = []
         var pendingPause: TimeInterval = 0
         var stopPending = true
         var pos: Vec3?
@@ -42,30 +47,51 @@ public struct SimulationTimeline: Sendable {
             // Between toolpaths the tool travels from where the last one ended.
             var moveStart = pos
             for (k, move) in tp.moves.enumerated() {
-                if case .dwell(let s) = move {
+                switch move {
+                case .dwell(let s):
                     pendingPause += max(0, s) * scale
                     stopPending = true
-                    continue
-                }
-                guard let target = move.target else { continue }
-                let from = moveStart ?? target
-                let flat = MotionPath.segments(of: [move], startingAt: from, arcTolerance: arcTolerance)
-                // Time arcs by their true (helical) length, not the shorter chord sum.
-                var stretch = 1.0
-                if case .arcCW(_, let c, _) = move { stretch = Self.arcStretch(flat, from, target, c, true) }
-                if case .arcCCW(_, let c, _) = move { stretch = Self.arcStretch(flat, from, target, c, false) }
-                for var seg in flat {
-                    seg.moveIndex = k
-                    let rate = seg.isRapid ? rapid : ((seg.feed ?? 0) > 0 ? seg.feed! : rapid)
+                case .rapid(let target):
+                    let from = moveStart ?? target
+                    let seg = MotionSegment(start: from, end: target, isRapid: true, feed: nil, moveIndex: k)
                     segs.append((ti, seg))
-                    pieces.append(MotionPlanner.Piece(start: seg.start, end: seg.end,
-                                                      length: seg.length * stretch, rate: rate,
-                                                      stopBefore: stopPending))
+                    pieces.append(MotionPlanner.Piece(start: from, end: target, length: seg.length,
+                                                      rate: rapid, stopBefore: stopPending))
                     pauseBefore.append(pendingPause)
                     pendingPause = 0
                     stopPending = false
+                    moveStart = target
+                case .linear(let target, let feed):
+                    let from = moveStart ?? target
+                    let seg = MotionSegment(start: from, end: target, isRapid: false, feed: feed, moveIndex: k)
+                    let rate = feed > 0 ? feed : rapid
+                    segs.append((ti, seg))
+                    pieces.append(MotionPlanner.Piece(start: from, end: target, length: seg.length,
+                                                      rate: rate, stopBefore: stopPending))
+                    pauseBefore.append(pendingPause)
+                    pendingPause = 0
+                    stopPending = false
+                    moveStart = target
+                case .arcCW(let target, let c, let feed), .arcCCW(let target, let c, let feed):
+                    let from = moveStart ?? target
+                    let cw: Bool
+                    if case .arcCW = move { cw = true } else { cw = false }
+                    arcScratch.removeAll(keepingCapacity: true)
+                    MotionPath.appendArc(from: from, to: target, center: c, clockwise: cw, feed: feed,
+                                         moveIndex: k, tolerance: arcTolerance, into: &arcScratch)
+                    let stretch = Self.arcStretch(arcScratch, from, target, c, cw)
+                    let rate = feed > 0 ? feed : rapid
+                    for seg in arcScratch {
+                        segs.append((ti, seg))
+                        pieces.append(MotionPlanner.Piece(start: seg.start, end: seg.end,
+                                                          length: seg.length * stretch, rate: rate,
+                                                          stopBefore: stopPending))
+                        pauseBefore.append(pendingPause)
+                        pendingPause = 0
+                        stopPending = false
+                    }
+                    moveStart = target
                 }
-                moveStart = target
             }
             pos = moveStart
         }

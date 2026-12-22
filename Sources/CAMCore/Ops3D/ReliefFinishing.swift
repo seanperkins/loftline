@@ -73,32 +73,70 @@ enum ReliefFinishing {
         return out
     }
 
+    private struct DroppedLine: Sendable {
+        var linked: Bool
+        var entry: Vec3
+        var simplified: [Vec3]
+    }
+
     /// Cuts each polyline in order: densified to the heightmap cell size, dropped onto the
     /// surface, simplified. Polylines starting close to the previous end are linked on the surface.
     private static func emit(_ polylines: [[Vec2]], map: ReliefHeightmap, tool: Tool, stepover: Double,
                              coords: MachineCoordinates, tolerance: Double, clearance: Double) -> [Move] {
+        let validLines = polylines.filter { $0.count >= 2 }
+        guard !validLines.isEmpty else { return [] }
+
         let cutter = DropCutter(map: map, cutter: CutterProfile(tool: tool))
         let step = max(min(map.cellSize, stepover), 1e-6)
+        let linkLimit = 2.5 * stepover
+
+        // Precompute each polyline's link-from point (depends only on 2D endpoints; after the
+        // first line the writer is never at safe Z because `cut` never retracts).
+        var linkFrom = [Vec2?](repeating: nil, count: validLines.count)
+        for idx in 1..<validLines.count {
+            let prevEnd = validLines[idx - 1][validLines[idx - 1].count - 1]
+            if prevEnd.distance(to: validLines[idx][0]) <= linkLimit {
+                linkFrom[idx] = prevEnd
+            }
+        }
+
+        // Drop and simplify all polylines in parallel (read-only over `cutter`).
+        var results = [DroppedLine?](repeating: nil, count: validLines.count)
+        let immutableLinkFrom = linkFrom
+        results.withUnsafeMutableBufferPointer { buf in
+            let outPtr = SendableMutablePointer(buf.baseAddress!)
+            parallelFor(validLines.count, minParallelCount: 4) { idx in
+                let line = validLines[idx]
+                var pts: [Vec3] = []
+                if let e = immutableLinkFrom[idx] {
+                    let link = Polyline3D.sample(from: e, to: line[0], step: step)
+                    pts.reserveCapacity(link.count + line.count * 2)
+                    for p in link {
+                        pts.append(Vec3(p, z: cutter.depth(at: p)))
+                    }
+                } else {
+                    pts.append(Vec3(line[0], z: cutter.depth(at: line[0])))
+                }
+                for i in 1..<line.count {
+                    let seg = Polyline3D.sample(from: line[i - 1], to: line[i], step: step)
+                    for p in seg.dropFirst() {
+                        pts.append(Vec3(p, z: cutter.depth(at: p)))
+                    }
+                }
+                let entry = pts[0]
+                let simplified = Array(Polyline3D.simplify(pts, tolerance: tolerance).dropFirst())
+                outPtr[idx] = DroppedLine(linked: immutableLinkFrom[idx] != nil, entry: entry, simplified: simplified)
+            }
+        }
+
         var writer = PathWriter3D(coords: coords, feedRate: tool.feedRate, plungeRate: tool.plungeRate,
                                   clearance: clearance)
-        let linkLimit = 2.5 * stepover
-        var lastEnd: Vec2?
-        for line in polylines where line.count >= 2 {
-            var samples: [Vec2] = [line[0]]
-            for i in 1..<line.count {
-                samples += Polyline3D.sample(from: line[i - 1], to: line[i], step: step).dropFirst()
+        for item in results {
+            guard let item else { continue }
+            if !item.linked {
+                writer.enter(at: item.entry.xy, depth: item.entry.z)
             }
-            var pts = samples.map { Vec3($0, z: cutter.depth(at: $0)) }
-            if let e = lastEnd, e.distance(to: line[0]) <= linkLimit, !writer.isAtSafeZ {
-                // Surface-following link; it starts at the current position, which `dropFirst`
-                // below skips.
-                let link = Polyline3D.sample(from: e, to: line[0], step: step)
-                pts = link.map { Vec3($0, z: cutter.depth(at: $0)) } + pts.dropFirst()
-            } else {
-                writer.enter(at: pts[0].xy, depth: pts[0].z)
-            }
-            writer.cut(through: Polyline3D.simplify(pts, tolerance: tolerance).dropFirst().map { $0 })
-            lastEnd = line[line.count - 1]
+            writer.cut(through: item.simplified)
         }
         return writer.finish()
     }

@@ -1393,3 +1393,19 @@
 - **Windows.** An AF_UNIX socket in a folder whose protected access list names only the user and SYSTEM; the peer check runs where Windows
   answers `SIO_AF_UNIX_GETPEERPID` and is skipped where it doesn't (Server 2022), leaving the folder as the guard (Sean, after the CI spike).
 
+## 3D relief and simulation performance (2026-12-21)
+
+- **Exact analytic triangle-box rasterisation.** `ReliefHeightmap.rasterize` replaces per-cell heap-allocating Sutherland–Hodgman polygon
+  clipping with precomputed plane equations, oriented edge half-spaces, and stack-only Liang–Barsky edge clipping across horizontal row
+  bands. Interior cells evaluate in one plane corner; boundary cells stay exact to the Sutherland–Hodgman oracle (including corner grazes
+  and vertical triangles).
+- **Exact 4×4 tile-min pruning in `DropCutter`.** Because every cutter profile's `height(r)` is monotonically non-decreasing in radial
+  distance, a 4×4 tile-minimum pyramid prunes entire tiles with sqrt-free algebraic lower bounds (centre tile and 3×3 ring first) without
+  ever changing the exact minimum depth. `ReliefFinishing` drops and simplifies polylines in parallel before sequential emission.
+- **Monoid-parallel SIMD material simulation and incremental meshing.** Material removal is pointwise `max`, so `MaterialSimulator` bins
+  large batches across the active Y span into disjoint horizontal row bands with 4-wide `SIMD4<Float>` inner loops and per-row capsule
+  X-span clipping. `SimulationPlayer.seekTrackingDirty` reports `.none`/`.region`/`.full` so `HeightfieldMesh.update` refreshes only the
+  dirty vertex rectangle (plus 1-vertex normal halo), preserves static triangle indices, and `StockScene` caches its `SCNGeometryElement`
+  and material across frames.
+
+
