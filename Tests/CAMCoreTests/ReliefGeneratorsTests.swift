@@ -439,4 +439,27 @@ import Testing
             )
         }
     }
+
+    @Test func extrudeStationPlannerCapsNVByActualGeneratedStepsWithinMaxQuads() throws {
+        // 4,000-segment collinear mitered rail (length 160", width 112.5", cell 0.05):
+        // fits maxAllowedSteps (8,000 <= 14,222) but actualSteps (8,000) exceeds nuTarget (4,267),
+        // requiring nv to be reduced from 3,000 down to 2,000 so actualSteps * nv <= 16M quads!
+        var segs: [PathSegment] = []
+        segs.reserveCapacity(4_000)
+        for k in 1...4_000 {
+            segs.append(.line(to: Vec2(0.04 * Double(k), 1.0)))
+        }
+        let path = Path(start: Vec2(0, 1), segments: segs)
+        let sampled = try #require(ReliefGeneratorSupport.SampledRail(path: path, tolerance: 0.01))
+        var diags: [ReliefDiagnostic] = []
+        let plan = try #require(ExtrudeReliefGenerator.planStations(
+            sampled: sampled, width: 112.5, cellSize: 0.05, miterCorners: true,
+            componentID: UUID(), componentName: "BudgetCap", strictForCAM: true, diagnostics: &diags
+        ))
+        let actualSteps = plan.stations.count - 1
+        #expect(diags.isEmpty)
+        #expect(actualSteps == 8_000)
+        #expect(plan.nv == 2_000)
+        #expect(actualSteps * plan.nv <= ExtrudeReliefGenerator.maxQuads)
+    }
 }

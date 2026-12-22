@@ -59,169 +59,15 @@ enum ExtrudeReliefGenerator {
         let halfW = width * 0.5
         let cs = spec.cellSize
 
-        let pts = sampled.points
-        let segCount = pts.count - 1
-
-        func failBudget() throws {
-            try ReliefGeneratorSupport.failOrDiagnose(
-                "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
-                componentID: componentID, componentName: componentName,
-                strictForCAM: strictForCAM, diagnostics: &diagnostics
-            )
-        }
-
-        // Early check: if even maxNV cannot keep cross-section spacing within 2 * cs, fail immediately.
-        if width / Double(maxNV) > 2.0 * cs {
-            try failBudget()
+        guard let plan = try planStations(
+            sampled: sampled, width: width, cellSize: cs, miterCorners: source.miterCorners,
+            componentID: componentID, componentName: componentName,
+            strictForCAM: strictForCAM, diagnostics: &diagnostics
+        ) else {
             return (grid, diagnostics)
         }
-
-        var nuTarget = SafeInt.clampedCeil(sampled.totalLength / (0.75 * cs), min: 2, max: maxNU)
-        let baseNV = SafeInt.clampedCeil(max(width, cs) / (0.75 * cs), min: 2, max: maxNV)
-        if nuTarget * baseNV > maxQuads {
-            let scale = (Double(maxQuads) / Double(nuTarget * baseNV)).squareRoot()
-            nuTarget = SafeInt.clampedFloor(Double(nuTarget) * scale, min: 2, max: maxNU)
-        }
-
-        // Strict upper bound on station steps: any step count above `maxQuads / minValidNV` guarantees
-        // either >maxQuads quads or cross-section spacing > 2 * cs, so stop before allocating.
-        let minValidNV = SafeInt.clampedFloor(width / (2.0 * cs), min: 2, max: maxNV)
-        let maxAllowedSteps = maxQuads / minValidNV
-
-        var segNormals: [Vec2] = []
-        segNormals.reserveCapacity(segCount)
-        for i in 0..<segCount {
-            let d = pts[i + 1] - pts[i]
-            let len = d.length
-            let t = len > 1e-12 ? Vec2(d.x / len, d.y / len) : Vec2(1, 0)
-            segNormals.append(Vec2(-t.y, t.x))
-        }
-
-        func miterVector(nPrev: Vec2, nNext: Vec2) -> Vec2 {
-            let dot = min(1.0, max(-1.0, nPrev.x * nNext.x + nPrev.y * nNext.y))
-            let angleDeg = acos(dot) * 180.0 / .pi
-            if angleDeg <= 5.0 {
-                let sum = nPrev + nNext
-                let l = sum.length
-                return l > 1e-12 ? Vec2(sum.x / l, sum.y / l) : nNext
-            }
-            let sum = nPrev + nNext
-            let l = sum.length
-            guard l > 1e-9 else { return nNext }
-            let bisector = Vec2(sum.x / l, sum.y / l)
-            let denom = max(1.0 / 3.0, bisector.x * nPrev.x + bisector.y * nPrev.y)
-            let scale = min(3.0, 1.0 / denom)
-            return Vec2(bisector.x * scale, bisector.y * scale)
-        }
-
-        var stations: [(pos: Vec2, leftVec: Vec2)] = []
-        var stepCount = 0
-        let targetStepU = max(sampled.totalLength / Double(nuTarget), 1e-6)
-
-        func appendRoundFan(at corner: Vec2, from prevN: Vec2, to nextN: Vec2) throws -> Bool {
-            let a0 = atan2(prevN.y, prevN.x)
-            var diff = atan2(nextN.y, nextN.x) - a0
-            while diff > .pi { diff -= 2 * .pi }
-            while diff < -.pi { diff += 2 * .pi }
-            guard abs(diff) > 1e-9 else { return true }
-            // Subdivide round-corner fans by both angle and outer arc length so outer chords stay <= 0.75 * cs.
-            let angleSteps = SafeInt.clampedCeil(abs(diff) / (.pi / 12.0), min: 1, max: maxNU)
-            let arcSteps = SafeInt.clampedCeil((abs(diff) * halfW) / (0.75 * cs), min: 1, max: maxNU)
-            let fanSteps = max(angleSteps, arcSteps)
-            if stepCount + fanSteps > maxAllowedSteps {
-                try failBudget()
-                return false
-            }
-            for f in 1...fanSteps {
-                let ang = a0 + diff * (Double(f) / Double(fanSteps))
-                stations.append((pos: corner, leftVec: Vec2(cos(ang), sin(ang))))
-            }
-            stepCount += fanSteps
-            return true
-        }
-
-        for i in 0..<segCount {
-            if Task.isCancelled { throw CancellationError() }
-            let p0 = pts[i], p1 = pts[i + 1]
-            let segLen = p0.distance(to: p1)
-            guard segLen > 1e-12 else { continue }
-            let nCurr = segNormals[i]
-            let nStart: Vec2
-            if i == 0 {
-                nStart = (sampled.isClosed && source.miterCorners)
-                    ? miterVector(nPrev: segNormals[segCount - 1], nNext: nCurr)
-                    : nCurr
-            } else if source.miterCorners {
-                nStart = miterVector(nPrev: segNormals[i - 1], nNext: nCurr)
-            } else {
-                nStart = nCurr
-            }
-
-            let nEnd: Vec2
-            if i == segCount - 1 {
-                nEnd = (sampled.isClosed && source.miterCorners)
-                    ? miterVector(nPrev: nCurr, nNext: segNormals[0])
-                    : nCurr
-            } else if source.miterCorners {
-                nEnd = miterVector(nPrev: nCurr, nNext: segNormals[i + 1])
-            } else {
-                nEnd = nCurr
-            }
-
-            let sub = SafeInt.clampedCeil(segLen / targetStepU, min: 1, max: maxNU)
-            if stations.isEmpty {
-                stations.append((pos: p0, leftVec: nStart))
-            } else if !source.miterCorners {
-                if !(try appendRoundFan(at: p0, from: stations[stations.count - 1].leftVec, to: nCurr)) {
-                    return (grid, diagnostics)
-                }
-            }
-            if stepCount + sub > maxAllowedSteps {
-                try failBudget()
-                return (grid, diagnostics)
-            }
-            for s in 1...sub {
-                let t = Double(s) / Double(sub)
-                stations.append((pos: p0.lerp(to: p1, t), leftVec: nStart.lerp(to: nEnd, t)))
-            }
-            stepCount += sub
-        }
-
-        // For closed round-corner rails, close the seam fan between the last segment and the first.
-        if sampled.isClosed, !source.miterCorners, let first = stations.first, let last = stations.last {
-            if !(try appendRoundFan(at: last.pos, from: last.leftVec, to: first.leftVec)) {
-                return (grid, diagnostics)
-            }
-        }
-
-        guard stations.count >= 2 else { return (grid, diagnostics) }
-
-        // Account for miter-scaled widths when sizing cross-section sampling `nv`.
-        var maxOffsetScale = 1.0
-        for st in stations {
-            let l = st.leftVec.length
-            if l > maxOffsetScale { maxOffsetScale = l }
-        }
-        let maxCrossWidth = width * maxOffsetScale
-        var nv = SafeInt.clampedCeil(max(maxCrossWidth, cs) / (0.75 * cs), min: 2, max: maxNV)
-
-        // Enforce the 16M quad budget on ACTUAL generated stations (stepCount <= maxQuads / 2).
-        let actualSteps = stations.count - 1
-        nv = min(nv, maxQuads / actualSteps)
-
-        // Verify actual post-cap worst-case U spacing (both outer swept edges bound centerline) and V spacing.
-        var maxActualStepU = 0.0
-        for k in 1..<stations.count {
-            let prev = stations[k - 1], curr = stations[k]
-            let dLeft = (prev.pos + prev.leftVec * halfW).distance(to: curr.pos + curr.leftVec * halfW)
-            let dRight = (prev.pos - prev.leftVec * halfW).distance(to: curr.pos - curr.leftVec * halfW)
-            let dMax = max(dLeft, dRight)
-            if dMax > maxActualStepU { maxActualStepU = dMax }
-        }
-        let actualStepV = maxCrossWidth / Double(nv)
-        if maxActualStepU > 2.0 * cs || actualStepV > 2.0 * cs {
-            try failBudget()
-        }
+        let stations = plan.stations
+        let nv = plan.nv
 
         var profileZ = [Double](repeating: 0, count: nv + 1)
         let invNV = 1.0 / Double(nv)
@@ -273,5 +119,172 @@ enum ExtrudeReliefGenerator {
         if Task.isCancelled { throw CancellationError() }
 
         return (grid, diagnostics)
+    }
+
+    /// Plans extrusion stations and cross-section sampling `nv` under the 16M quad and spacing budgets.
+    static func planStations(
+        sampled: ReliefGeneratorSupport.SampledRail, width: Double, cellSize cs: Double, miterCorners: Bool,
+        componentID: UUID, componentName: String, strictForCAM: Bool,
+        diagnostics: inout [ReliefDiagnostic]
+    ) throws -> (stations: [(pos: Vec2, leftVec: Vec2)], nv: Int)? {
+        let halfW = width * 0.5
+        let pts = sampled.points
+        let segCount = pts.count - 1
+
+        func failBudget() throws {
+            try ReliefGeneratorSupport.failOrDiagnose(
+                "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
+                componentID: componentID, componentName: componentName,
+                strictForCAM: strictForCAM, diagnostics: &diagnostics
+            )
+        }
+
+        if width / Double(maxNV) > 2.0 * cs {
+            try failBudget()
+            return nil
+        }
+
+        var nuTarget = SafeInt.clampedCeil(sampled.totalLength / (0.75 * cs), min: 2, max: maxNU)
+        let baseNV = SafeInt.clampedCeil(max(width, cs) / (0.75 * cs), min: 2, max: maxNV)
+        if nuTarget * baseNV > maxQuads {
+            let scale = (Double(maxQuads) / Double(nuTarget * baseNV)).squareRoot()
+            nuTarget = SafeInt.clampedFloor(Double(nuTarget) * scale, min: 2, max: maxNU)
+        }
+
+        let minValidNV = SafeInt.clampedFloor(width / (2.0 * cs), min: 2, max: maxNV)
+        let maxAllowedSteps = maxQuads / minValidNV
+
+        var segNormals: [Vec2] = []
+        segNormals.reserveCapacity(segCount)
+        for i in 0..<segCount {
+            let d = pts[i + 1] - pts[i]
+            let len = d.length
+            let t = len > 1e-12 ? Vec2(d.x / len, d.y / len) : Vec2(1, 0)
+            segNormals.append(Vec2(-t.y, t.x))
+        }
+
+        func miterVector(nPrev: Vec2, nNext: Vec2) -> Vec2 {
+            let dot = min(1.0, max(-1.0, nPrev.x * nNext.x + nPrev.y * nNext.y))
+            let angleDeg = acos(dot) * 180.0 / .pi
+            if angleDeg <= 5.0 {
+                let sum = nPrev + nNext
+                let l = sum.length
+                return l > 1e-12 ? Vec2(sum.x / l, sum.y / l) : nNext
+            }
+            let sum = nPrev + nNext
+            let l = sum.length
+            guard l > 1e-9 else { return nNext }
+            let bisector = Vec2(sum.x / l, sum.y / l)
+            let denom = max(1.0 / 3.0, bisector.x * nPrev.x + bisector.y * nPrev.y)
+            let scale = min(3.0, 1.0 / denom)
+            return Vec2(bisector.x * scale, bisector.y * scale)
+        }
+
+        var stations: [(pos: Vec2, leftVec: Vec2)] = []
+        var stepCount = 0
+        let targetStepU = max(sampled.totalLength / Double(nuTarget), 1e-6)
+
+        func appendRoundFan(at corner: Vec2, from prevN: Vec2, to nextN: Vec2) throws -> Bool {
+            let a0 = atan2(prevN.y, prevN.x)
+            var diff = atan2(nextN.y, nextN.x) - a0
+            while diff > .pi { diff -= 2 * .pi }
+            while diff < -.pi { diff += 2 * .pi }
+            guard abs(diff) > 1e-9 else { return true }
+            let angleSteps = SafeInt.clampedCeil(abs(diff) / (.pi / 12.0), min: 1, max: maxNU)
+            let arcSteps = SafeInt.clampedCeil((abs(diff) * halfW) / (0.75 * cs), min: 1, max: maxNU)
+            let fanSteps = max(angleSteps, arcSteps)
+            if stepCount + fanSteps > maxAllowedSteps {
+                try failBudget()
+                return false
+            }
+            for f in 1...fanSteps {
+                let ang = a0 + diff * (Double(f) / Double(fanSteps))
+                stations.append((pos: corner, leftVec: Vec2(cos(ang), sin(ang))))
+            }
+            stepCount += fanSteps
+            return true
+        }
+
+        for i in 0..<segCount {
+            if Task.isCancelled { throw CancellationError() }
+            let p0 = pts[i], p1 = pts[i + 1]
+            let segLen = p0.distance(to: p1)
+            guard segLen > 1e-12 else { continue }
+            let nCurr = segNormals[i]
+            let nStart: Vec2
+            if i == 0 {
+                nStart = (sampled.isClosed && miterCorners)
+                    ? miterVector(nPrev: segNormals[segCount - 1], nNext: nCurr)
+                    : nCurr
+            } else if miterCorners {
+                nStart = miterVector(nPrev: segNormals[i - 1], nNext: nCurr)
+            } else {
+                nStart = nCurr
+            }
+
+            let nEnd: Vec2
+            if i == segCount - 1 {
+                nEnd = (sampled.isClosed && miterCorners)
+                    ? miterVector(nPrev: nCurr, nNext: segNormals[0])
+                    : nCurr
+            } else if miterCorners {
+                nEnd = miterVector(nPrev: nCurr, nNext: segNormals[i + 1])
+            } else {
+                nEnd = nCurr
+            }
+
+            let sub = SafeInt.clampedCeil(segLen / targetStepU, min: 1, max: maxNU)
+            if stations.isEmpty {
+                stations.append((pos: p0, leftVec: nStart))
+            } else if !miterCorners {
+                if !(try appendRoundFan(at: p0, from: stations[stations.count - 1].leftVec, to: nCurr)) {
+                    return nil
+                }
+            }
+            if stepCount + sub > maxAllowedSteps {
+                try failBudget()
+                return nil
+            }
+            for s in 1...sub {
+                let t = Double(s) / Double(sub)
+                stations.append((pos: p0.lerp(to: p1, t), leftVec: nStart.lerp(to: nEnd, t)))
+            }
+            stepCount += sub
+        }
+
+        if sampled.isClosed, !miterCorners, let first = stations.first, let last = stations.last {
+            if !(try appendRoundFan(at: last.pos, from: last.leftVec, to: first.leftVec)) {
+                return nil
+            }
+        }
+
+        guard stations.count >= 2 else { return nil }
+
+        var maxOffsetScale = 1.0
+        for st in stations {
+            let l = st.leftVec.length
+            if l > maxOffsetScale { maxOffsetScale = l }
+        }
+        let maxCrossWidth = width * maxOffsetScale
+        var nv = SafeInt.clampedCeil(max(maxCrossWidth, cs) / (0.75 * cs), min: 2, max: maxNV)
+
+        // Enforce the 16M quad budget on ACTUAL generated stations (stepCount <= maxQuads / 2).
+        let actualSteps = stations.count - 1
+        nv = min(nv, maxQuads / actualSteps)
+
+        var maxActualStepU = 0.0
+        for k in 1..<stations.count {
+            let prev = stations[k - 1], curr = stations[k]
+            let dLeft = (prev.pos + prev.leftVec * halfW).distance(to: curr.pos + curr.leftVec * halfW)
+            let dRight = (prev.pos - prev.leftVec * halfW).distance(to: curr.pos - curr.leftVec * halfW)
+            let dMax = max(dLeft, dRight)
+            if dMax > maxActualStepU { maxActualStepU = dMax }
+        }
+        let actualStepV = maxCrossWidth / Double(nv)
+        if maxActualStepU > 2.0 * cs || actualStepV > 2.0 * cs {
+            try failBudget()
+        }
+
+        return (stations, nv)
     }
 }
