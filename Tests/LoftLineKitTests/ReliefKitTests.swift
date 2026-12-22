@@ -246,9 +246,32 @@ import Testing
                                                       library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
             #expect(secRes.error != nil)
 
-            // MergeOperation regression (CHAOS-MERGE-TEST + P1-MERGE-GUARD-BYPASS):
-            // Pair each projected profile with an unprojected fresh-ID copy on the SAME vector so
-            // machiningJob(for:) succeeds on the unprojected pair and ONLY the composite guard rejects!
+            // Valid primary-sheet top-side composite relief & composite projection MUST succeed while Sheet 2 is active!
+            do {
+                let projSecActive = LoftLineProject(document: docWithRelief)
+                var topReliefParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
+                topReliefParams.roughing.isEnabled = false
+                topReliefParams.finishing.stepover = 0.1
+                let topReliefOp = AnyOperation.relief3D(Relief3DOperation(
+                    setup: OperationSetup(name: "PrimaryComp", toolID: ToolLibrary.seeded.tools[3].id),
+                    params: topReliefParams
+                ))
+                let topReliefRes = ToolpathCalculator.calculate(topReliefOp, project: projSecActive,
+                                                                library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
+                #expect(topReliefRes.error == nil && !topReliefRes.toolpaths.isEmpty,
+                        "Expected primary composite relief to succeed while secondary sheet is active, got: \(topReliefRes.error ?? "empty")")
+
+                var topProjSetup = OperationSetup(name: "TopProj", toolID: ToolLibrary.seeded.tools[0].id, shapeIDs: [topShape.id])
+                topProjSetup.projectOntoModelID = ReliefModel.compositeSentinelID
+                let topProjOp = AnyOperation.profile(ProfileOperation(setup: topProjSetup, params: ProfileParameters()))
+                let topProjRes = ToolpathCalculator.calculate(topProjOp, project: projSecActive,
+                                                              library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
+                #expect(topProjRes.error == nil && !topProjRes.toolpaths.isEmpty,
+                        "Expected primary composite projection to succeed while secondary sheet is active, got: \(topProjRes.error ?? "empty")")
+            }
+
+            // Merged operations: pair each projected profile with an unprojected fresh-ID copy on the SAME vector so
+            // machiningJob(for:) succeeds on the unprojected pair and only the composite guard rejects!
             for (shapeID, projectedOp) in [(botShape.id, botProjOp), (secShape.id, secProjOp)] {
                 let plainA = AnyOperation.profile(ProfileOperation(
                     setup: OperationSetup(name: "PlainA", toolID: ToolLibrary.seeded.tools[0].id, shapeIDs: [shapeID]),
@@ -270,7 +293,7 @@ import Testing
                                                            library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
                 #expect(projRes.error?.contains("Composite 3D relief") == true, "Expected composite error, got: \(projRes.error ?? "nil")")
 
-                // Bypass path A: outer .merge holds projectOntoModelID = compositeSentinelID with empty shapeIDs
+                // Outer .merge holding projectOntoModelID = compositeSentinelID with empty shapeIDs
                 var outerProjMerge = try #require(MergeOperation.merging([plainA], name: "OuterMergeProj"))
                 outerProjMerge.setup.shapeIDs = []
                 outerProjMerge.setup.projectOntoModelID = ReliefModel.compositeSentinelID
@@ -278,7 +301,7 @@ import Testing
                                                             library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
                 #expect(outerRes.error?.contains("Composite 3D relief") == true, "Expected composite error for outer merge, got: \(outerRes.error ?? "nil")")
 
-                // Bypass path B: outer .merge with empty shapeIDs mixes .compositeRelief child + unprojected denied sibling
+                // Outer .merge with empty shapeIDs mixing a .compositeRelief child and an unprojected denied sibling
                 var cParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
                 cParams.roughing.isEnabled = false
                 let compChild = AnyOperation.relief3D(Relief3DOperation(

@@ -97,22 +97,29 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
         return kind == .merge ? tps : Self.notingCutsBeyondTheFlute(tps, in: ctx)
     }
 
+    /// Every operation node in this tree (including `.merge` containers and their recursive children).
+    public var allOperationNodes: [AnyOperation] {
+        if case .merge(let m) = self { return [self] + m.params.children.flatMap(\.allOperationNodes) }
+        return [self]
+    }
+
+    /// True when this operation directly targets or projects onto the composite 3D relief model.
+    public var targetsCompositeRelief: Bool {
+        if case .relief3D(let r) = self, case .compositeRelief = r.params.effectiveTarget { return true }
+        return setup.projectOntoModelID == ReliefModel.compositeSentinelID
+    }
+
     private func validateCompositeScoping(in document: Document) throws {
-        func allNodes(_ op: AnyOperation) -> [AnyOperation] {
-            if case .merge(let m) = op { return [op] + m.params.children.flatMap(allNodes) }
-            return [op]
-        }
-        func targetsComposite(_ op: AnyOperation) -> Bool {
-            if case .relief3D(let r) = op, case .compositeRelief = r.params.effectiveTarget { return true }
-            return op.setup.projectOntoModelID == ReliefModel.compositeSentinelID
-        }
-        let nodes = allNodes(self)
-        guard nodes.contains(where: targetsComposite) else { return }
+        let nodes = allOperationNodes
+        guard nodes.contains(where: \.targetsCompositeRelief) else { return }
         guard document.currentSheetID == MaterialSheet.primaryID else {
             throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the primary material sheet.")
         }
         let primaryJob = document.job(ofSheet: MaterialSheet.primaryID) ?? document.job
         for node in nodes {
+            if case .relief3D(let r) = node, r.params.twoSided?.side == .bottom {
+                throw CAMError.invalidParameter("Composite 3D relief toolpaths and projections are only supported on the top side.")
+            }
             for sid in node.setup.shapeIDs {
                 guard let shape = document.shape(id: sid),
                       let layer = document.layer(id: shape.layerID) else { continue }

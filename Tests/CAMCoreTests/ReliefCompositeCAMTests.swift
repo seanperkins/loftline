@@ -276,7 +276,7 @@ import Testing
                 _ = try op.generate(in: CAMContext(document: doc, tools: lib))
             }
 
-            // Bypass path A: outer .merge holds projectOntoModelID = compositeSentinelID with empty shapeIDs
+            // Outer .merge holding projectOntoModelID = compositeSentinelID with empty shapeIDs
             let plainChild = AnyOperation.profile(ProfileOperation(
                 setup: OperationSetup(name: "PlainChild", toolID: ball.id, shapeIDs: [badProjID]),
                 params: ProfileParameters()
@@ -288,7 +288,7 @@ import Testing
                 _ = try AnyOperation.merge(outerMerge).generate(in: CAMContext(document: doc, tools: lib))
             }
 
-            // Bypass path B: .merge with empty shapeIDs mixes .compositeRelief child + non-composite denied child
+            // .merge with empty shapeIDs mixing a .compositeRelief child and a non-composite denied child
             var compParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
             compParams.roughing.isEnabled = false
             let compChild = AnyOperation.relief3D(Relief3DOperation(setup: OperationSetup(name: "CompChild", toolID: ball.id), params: compParams))
@@ -299,7 +299,22 @@ import Testing
             }
         }
 
-        // Bypass path C: direct CAMCore execution when a secondary sheet is active in context.document
+        // .merge pairing a bottom-side standalone .relief3D (empty shapeIDs) with a composite relief child fails closed
+        do {
+            var compParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
+            compParams.roughing.isEnabled = false
+            let compChild = AnyOperation.relief3D(Relief3DOperation(setup: OperationSetup(name: "CompChild", toolID: ball.id), params: compParams))
+            var botStandaloneParams = Relief3DParameters(modelID: UUID())
+            botStandaloneParams.twoSided = TwoSidedSettings(side: .bottom)
+            let botStandalone = AnyOperation.relief3D(Relief3DOperation(setup: OperationSetup(name: "Bot3D", toolID: ball.id), params: botStandaloneParams))
+            var botMixed = try #require(MergeOperation.merging([compChild, botStandalone], name: "Bot3DMerge"))
+            botMixed.setup.shapeIDs = []
+            #expect(throws: CAMError.self) {
+                _ = try AnyOperation.merge(botMixed).generate(in: CAMContext(document: doc, tools: lib))
+            }
+        }
+
+        // Direct CAMCore execution when a secondary sheet is active in context.document
         var secActiveDoc = doc
         let primJob = doc.job
         secActiveDoc.activeSheetID = secSheetID

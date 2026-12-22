@@ -404,5 +404,39 @@ import Testing
         #expect(diags.isEmpty)
         // Cell (697, 473) has center (6.975, 4.735), radius ~1.9927 from corner (5, 5) — strictly inside the radius-2 fan!
         #expect(grid.isMasked(at: 697, 473))
+
+        // Closed rectangular rail with miterCorners: false must cover all 4 symmetric corners including the start/end seam!
+        let closedRect = Shape(name: "ClosedRect", layerID: doc.defaultLayerID,
+                               paths: [ShapeFactory.rectangle(Rect2(x: 2, y: 2, width: 6, height: 6))])
+        let ridge1 = Shape(name: "Ridge1", layerID: doc.defaultLayerID,
+                           paths: [Path(start: Vec2(0, 0), segments: [.line(to: Vec2(0.5, 0.25)), .line(to: Vec2(1.0, 0))])])
+        doc.add(closedRect); doc.add(ridge1)
+        let specCoarse = try ReliefGridSpec(bounds: doc.job.materialBounds, cellSize: 0.05, columns: 200, rows: 200)
+        let (closedGrid, closedDiags) = try ExtrudeReliefGenerator.generate(
+            source: ExtrudeRelief(driveRailID: closedRect.id, crossSectionID: ridge1.id, stretchToWidth: 1.0, miterCorners: false),
+            componentID: UUID(), componentName: "ClosedRound", document: doc, spec: specCoarse, strictForCAM: true
+        )
+        #expect(closedDiags.isEmpty)
+        for (i, j) in [(35, 35), (164, 35), (164, 164), (35, 164)] {
+            #expect(closedGrid.isMasked(at: i, j))
+        }
+
+        // High-segment zig-zag with wide round-corner fans must reject early before allocating millions of fan stations!
+        var bigSegs: [PathSegment] = []
+        bigSegs.reserveCapacity(20_000)
+        for k in 1...20_000 {
+            bigSegs.append(.line(to: Vec2(1.0 + 0.0004 * Double(k), (k % 2 == 1) ? 5.004 : 5.0)))
+        }
+        let hugeZig = Shape(name: "HugeZig", layerID: doc.defaultLayerID, paths: [Path(start: Vec2(1, 5), segments: bigSegs)])
+        let wide8 = Shape(name: "Wide8", layerID: doc.defaultLayerID,
+                          paths: [Path(start: Vec2(0, 0), segments: [.line(to: Vec2(4.0, 0.5)), .line(to: Vec2(8.0, 0))])])
+        doc.add(hugeZig); doc.add(wide8)
+        let fineSpec = try ReliefGridSpec(bounds: doc.job.materialBounds, cellSize: 0.005, columns: 2000, rows: 2000)
+        #expect(throws: CAMError.self) {
+            _ = try ExtrudeReliefGenerator.generate(
+                source: ExtrudeRelief(driveRailID: hugeZig.id, crossSectionID: wide8.id, stretchToWidth: 8.0, miterCorners: false),
+                componentID: UUID(), componentName: "HugeFan", document: doc, spec: fineSpec, strictForCAM: true
+            )
+        }
     }
 }

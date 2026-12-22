@@ -53,6 +53,7 @@ public enum ToolpathCalculator {
     private static func generate(_ op: AnyOperation, project: LoftLineProject, library: ToolLibrary,
                                  designRevision: Int, rapidRate: Double) -> ToolpathResult {
         var document = project.document
+        if let opSheet = project.sheetID(of: op) { document.switchToSheet(opSheet) }
         switch project.machiningJob(for: op) {
         case .success(let job): document.job = job
         case .failure(let e):
@@ -95,28 +96,14 @@ public enum ToolpathCalculator {
     }
 
     private static func compositeScopingError(for op: AnyOperation, in project: LoftLineProject) -> String? {
-        func allNodes(_ o: AnyOperation) -> [AnyOperation] {
-            if case .merge(let m) = o { return [o] + m.params.children.flatMap(allNodes) }
-            return [o]
-        }
-        func flattened(_ o: AnyOperation) -> [AnyOperation] {
-            if case .merge(let m) = o { return m.params.children.flatMap(flattened) }
-            return [o]
-        }
-        func targetsComposite(_ o: AnyOperation) -> Bool {
-            if case .relief3D(let r) = o, case .compositeRelief = r.params.effectiveTarget { return true }
-            return o.setup.projectOntoModelID == ReliefModel.compositeSentinelID
-        }
-
-        let nodes = allNodes(op)
-        guard nodes.contains(where: targetsComposite) else { return nil }
+        let nodes = op.allOperationNodes
+        guard nodes.contains(where: \.targetsCompositeRelief) else { return nil }
 
         let doc = project.document
         var primaryDoc = doc
         if let primaryJob = doc.job(ofSheet: MaterialSheet.primaryID) { primaryDoc.job = primaryJob }
 
-        let leaves = flattened(op)
-        for subject in [op] + leaves {
+        for subject in nodes {
             if project.sheetID(of: subject) != MaterialSheet.primaryID {
                 return "Composite 3D relief toolpaths and projections are only supported on the primary material sheet."
             }
@@ -127,17 +114,17 @@ public enum ToolpathCalculator {
 
         let parked = NestSheets.parkedLayerIDs(in: doc)
         let keepOut = Fixtures.keepOutLayerIDs(in: doc)
-        for leaf in leaves {
-            if case .relief3D(let r) = leaf, case .compositeRelief = r.params.effectiveTarget, !r.params.boundaryShapeIDs.isEmpty {
+        for node in nodes {
+            if case .relief3D(let r) = node, case .compositeRelief = r.params.effectiveTarget, !r.params.boundaryShapeIDs.isEmpty {
                 for sid in r.params.boundaryShapeIDs {
                     guard let shape = doc.shape(id: sid) else {
-                        return "Composite 3D relief \"\(leaf.setup.name)\" references a missing boundary vector."
+                        return "Composite 3D relief \"\(node.setup.name)\" references a missing boundary vector."
                     }
                     if parked.contains(shape.layerID) {
-                        return "Composite 3D relief \"\(leaf.setup.name)\" references a boundary vector on a parked nest sheet."
+                        return "Composite 3D relief \"\(node.setup.name)\" references a boundary vector on a parked nest sheet."
                     }
                     if keepOut.contains(shape.layerID) {
-                        return "Composite 3D relief \"\(leaf.setup.name)\" references a boundary vector on a clamp / keep-out layer."
+                        return "Composite 3D relief \"\(node.setup.name)\" references a boundary vector on a clamp / keep-out layer."
                     }
                 }
             }
