@@ -245,6 +245,42 @@ import Testing
             let secRes = ToolpathCalculator.calculate(secProjOp, project: LoftLineProject(document: docWithRelief),
                                                       library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
             #expect(secRes.error != nil)
+
+            // MergeOperation pairing a denied secondary-sheet or bottom-side composite projection with a valid op
+            // MUST fail closed via ToolpathCalculator (never bypass composite guards)!
+            let validOp = AnyOperation.profile(ProfileOperation(
+                setup: OperationSetup(name: "Valid", toolID: ToolLibrary.seeded.tools[0].id, shapeIDs: [topShape.id]),
+                params: ProfileParameters()
+            ))
+            for deniedOp in [botProjOp, secProjOp] {
+                let merged = AnyOperation.merge(try #require(MergeOperation.merging([validOp, deniedOp], name: "MergedBypass")))
+                let mergeRes = ToolpathCalculator.calculate(merged, project: LoftLineProject(document: docWithRelief),
+                                                            library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
+                #expect(mergeRes.error != nil)
+            }
+
+            // Composite relief op with bottom-side or secondary-sheet boundaryShapeIDs fails via ToolpathCalculator
+            for badBoundID in [botShape.id, secShape.id] {
+                var rParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief)
+                rParams.boundaryShapeIDs = [badBoundID]
+                let rOp = AnyOperation.relief3D(Relief3DOperation(
+                    setup: OperationSetup(name: "BadBound", toolID: ToolLibrary.seeded.tools[3].id),
+                    params: rParams
+                ))
+                let rRes = ToolpathCalculator.calculate(rOp, project: LoftLineProject(document: docWithRelief),
+                                                        library: ToolLibrary.seeded, designRevision: 1, rapidRate: 300)
+                #expect(rRes.error != nil)
+            }
+
+            // ReliefCommands.diagnostics flags bottom-side vectors on a two-sided primary sheet
+            var docBotDiag = docWithRelief
+            docBotDiag.reliefModel = ReliefModel(levels: [
+                ReliefLevel(name: "L1", components: [
+                    ReliefComponent(name: "BotComp", source: .shape(ShapeRelief(shapeIDs: [botShape.id], profile: .flat)))
+                ])
+            ])
+            let botDiags = ReliefCommands.diagnostics(for: docBotDiag)
+            #expect(botDiags.contains { $0.message.contains("bottom side") })
         }
     }
 

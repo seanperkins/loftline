@@ -25,10 +25,7 @@ struct ReliefComponentInspector: View {
                         .textFieldStyle(.roundedBorder)
 
                     Picker("Combine", selection: commitBinding(comp.combineMode) { $0.combineMode = $1 }) {
-                        Text("Add (+)").tag(ReliefCombineMode.add)
-                        Text("Subtract (−)").tag(ReliefCombineMode.subtract)
-                        Text("Merge High").tag(ReliefCombineMode.mergeHigh)
-                        Text("Merge Low").tag(ReliefCombineMode.mergeLow)
+                        ForEach(ReliefCombineMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
 
                     Toggle("Visible", isOn: commitBinding(comp.isVisible) { $0.isVisible = $1 })

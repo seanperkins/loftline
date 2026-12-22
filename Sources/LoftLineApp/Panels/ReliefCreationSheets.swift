@@ -44,6 +44,8 @@ struct CreateShapeSheet: View {
     @State private var limitHeight: Double = 0.25
     @State private var baseHeight: Double = 0
     @State private var combineMode: ReliefCombineMode = .add
+    @State private var previewComponentID = UUID()
+    @State private var didApply = false
 
     private var selectedClosedIDs: [UUID] {
         document.selectedShapes.filter { $0.paths.contains(where: \.isClosed) }.map(\.id)
@@ -92,10 +94,7 @@ struct CreateShapeSheet: View {
                 }
 
                 Picker("Combine mode", selection: $combineMode) {
-                    Text("Add (+)").tag(ReliefCombineMode.add)
-                    Text("Subtract (−)").tag(ReliefCombineMode.subtract)
-                    Text("Merge High").tag(ReliefCombineMode.mergeHigh)
-                    Text("Merge Low").tag(ReliefCombineMode.mergeLow)
+                    ForEach(ReliefCombineMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
             .formStyle(.grouped)
@@ -122,9 +121,12 @@ struct CreateShapeSheet: View {
         .onChange(of: limitHeight) { _, _ in updateLivePreview() }
         .onChange(of: baseHeight) { _, _ in updateLivePreview() }
         .onChange(of: combineMode) { _, _ in updateLivePreview() }
+        .onDisappear {
+            if !didApply { document.cancelLiveReliefEdit() }
+        }
     }
 
-    private func buildComponent() -> ReliefComponent {
+    private func buildComponent(id: UUID) -> ReliefComponent {
         let prof: ShapeRelief.Profile
         switch profile {
         case .curved: prof = .curved(angleDegrees: angleDegrees)
@@ -138,6 +140,7 @@ struct CreateShapeSheet: View {
         case .scaleExact: lim = .scaleExact(max(0.001, limitHeight))
         }
         return ReliefComponent(
+            id: id,
             name: name.isEmpty ? "Shape Relief" : name,
             combineMode: combineMode,
             source: .shape(ShapeRelief(shapeIDs: selectedClosedIDs, profile: prof, heightLimit: lim)),
@@ -147,16 +150,13 @@ struct CreateShapeSheet: View {
 
     private func updateLivePreview() {
         guard !selectedClosedIDs.isEmpty else { return }
-        let comp = buildComponent()
-        document.beginOrUpdateLiveReliefEdit { model in
-            if model.levels.isEmpty { model.levels = [ReliefLevel(name: "Level 1")] }
-            model.levels[0].components.append(comp)
-        }
+        document.setLiveReliefPreviewComponent(buildComponent(id: previewComponentID))
     }
 
     private func applyAndClose() {
+        didApply = true
         document.cancelLiveReliefEdit()
-        let comp = buildComponent()
+        let comp = buildComponent(id: UUID())
         document.performRelief("Create 3D Shape") { doc in
             try ReliefCommands.addComponent(comp, in: &doc)
             document.selectedReliefComponentID = comp.id
@@ -202,10 +202,7 @@ struct TwoRailSweepSheet: View {
                 Toggle("Reverse Rail B", isOn: $reverseRailB)
                 Toggle("Fill center of nested closed rails", isOn: $fillCenter)
                 Picker("Combine mode", selection: $combineMode) {
-                    Text("Add (+)").tag(ReliefCombineMode.add)
-                    Text("Subtract (−)").tag(ReliefCombineMode.subtract)
-                    Text("Merge High").tag(ReliefCombineMode.mergeHigh)
-                    Text("Merge Low").tag(ReliefCombineMode.mergeLow)
+                    ForEach(ReliefCombineMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
             .formStyle(.grouped)
@@ -287,10 +284,7 @@ struct ExtrudeReliefSheet: View {
                 Toggle("Miter sharp corners", isOn: $miterCorners)
                 Toggle("Reverse cross-section", isOn: $reverseCrossSection)
                 Picker("Combine mode", selection: $combineMode) {
-                    Text("Add (+)").tag(ReliefCombineMode.add)
-                    Text("Subtract (−)").tag(ReliefCombineMode.subtract)
-                    Text("Merge High").tag(ReliefCombineMode.mergeHigh)
-                    Text("Merge Low").tag(ReliefCombineMode.mergeLow)
+                    ForEach(ReliefCombineMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
             .formStyle(.grouped)
@@ -369,10 +363,7 @@ struct ImportDepthMapSheet: View {
                 }
                 Toggle("Invert height (black = high)", isOn: $invert)
                 Picker("Combine mode", selection: $combineMode) {
-                    Text("Add (+)").tag(ReliefCombineMode.add)
-                    Text("Subtract (−)").tag(ReliefCombineMode.subtract)
-                    Text("Merge High").tag(ReliefCombineMode.mergeHigh)
-                    Text("Merge Low").tag(ReliefCombineMode.mergeLow)
+                    ForEach(ReliefCombineMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
                 }
             }
             .formStyle(.grouped)

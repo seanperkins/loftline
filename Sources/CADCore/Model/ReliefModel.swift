@@ -10,6 +10,15 @@ public enum ReliefCombineMode: String, Codable, Hashable, CaseIterable, Sendable
     case mergeHigh
     /// Blend keeping the lower surface (`min(base, component)`).
     case mergeLow
+
+    public var displayName: String {
+        switch self {
+        case .add: return "Add (+)"
+        case .subtract: return "Subtract (−)"
+        case .mergeHigh: return "Merge High"
+        case .mergeLow: return "Merge Low"
+        }
+    }
 }
 
 /// Modeling grid resolution across the primary sheet's material bounds.
@@ -305,19 +314,17 @@ public struct TwoRailSweepRelief: Codable, Hashable, Sendable {
     public var railBID: UUID
     public var crossSections: [CrossSectionStation]
     public var scaleHeightWithWidth: Bool = true
-    public var sweepBetweenSpans: Bool = false
     public var reverseRailB: Bool = false
     public var alignClosedRails: Bool = true
     public var fillCenter: Bool = false
 
     public init(railAID: UUID, railBID: UUID, crossSections: [CrossSectionStation],
-                scaleHeightWithWidth: Bool = true, sweepBetweenSpans: Bool = false,
+                scaleHeightWithWidth: Bool = true,
                 reverseRailB: Bool = false, alignClosedRails: Bool = true, fillCenter: Bool = false) {
         self.railAID = railAID
         self.railBID = railBID
         self.crossSections = crossSections
         self.scaleHeightWithWidth = scaleHeightWithWidth
-        self.sweepBetweenSpans = sweepBetweenSpans
         self.reverseRailB = reverseRailB
         self.alignClosedRails = alignClosedRails
         self.fillCenter = fillCenter

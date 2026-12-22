@@ -33,7 +33,7 @@ final class ReliefPreviewModel: ObservableObject {
 
     /// Triggers an asynchronous, cancellable off-main-thread relief evaluation and updates `stockScene` + `underlayImage`.
     func refresh(document: Document, reliefModel: ReliefModel?, appearance: StockAppearance = .default,
-                 onUnderlayReady: ((CGImage?) -> Void)? = nil) {
+                 onUpdated: ((CGImage?, Double?) -> Void)? = nil) {
         evalTask?.cancel()
         let primaryJob = document.job(ofSheet: MaterialSheet.primaryID) ?? document.job
         if lastJob != primaryJob {
@@ -49,7 +49,7 @@ final class ReliefPreviewModel: ObservableObject {
             cellSize = 0
             errorMessage = nil
             underlayImage = nil
-            onUnderlayReady?(nil)
+            onUpdated?(nil, nil)
             return
         }
 
@@ -70,7 +70,7 @@ final class ReliefPreviewModel: ObservableObject {
                 if Task.isCancelled { return }
                 var updatedMesh = currentMesh
                 updatedMesh.update(
-                    from: result.grid, thickness: thickness, zPlacement: modelSnapshot.zPlacement,
+                    from: result.grid, thickness: thickness,
                     datum: result.datum, dirty: nil, maxVertices: 200_000,
                     appearance: appearance, unitsPerInch: unitsPerInch
                 )
@@ -90,7 +90,7 @@ final class ReliefPreviewModel: ObservableObject {
                     self.cellSize = result.grid.cellSize
                     self.underlayImage = underlay
                     self.isEvaluating = false
-                    onUnderlayReady?(underlay)
+                    onUpdated?(underlay, result.hasMaskedCells ? result.datum.maxDepth : nil)
                 }
             } catch is CancellationError {
                 return
@@ -190,9 +190,9 @@ struct ReliefModelPreviewView: View {
     }
 
     private func triggerRefresh() {
-        model.refresh(document: document.document, reliefModel: document.effectiveReliefModel) { img in
+        model.refresh(document: document.document, reliefModel: document.effectiveReliefModel) { img, maxD in
             document.reliefUnderlayImage = img
-            document.reliefUnderlayRevision += 1
+            document.reliefMaxDepth = maxD
         }
     }
 }

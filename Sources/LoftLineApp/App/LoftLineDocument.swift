@@ -178,7 +178,8 @@ final class LoftLineDocument: ReferenceFileDocument {
     @Published var showReliefUnderlay: Bool = true
     /// Cached shaded grayscale CGImage for the 2D canvas relief underlay.
     @Published var reliefUnderlayImage: CGImage?
-    @Published var reliefUnderlayRevision: Int = 0
+    /// Latest off-main-thread evaluated composite relief maxDepth (used by ModelingSidebarView without blocking body).
+    @Published var reliefMaxDepth: Double?
     /// Side shown and edited in a two-sided job.
     @Published var activeSide: JobSide = .top
     /// The sheet shown on the document window. Opening one while another is open beeps and changes nothing: a menu

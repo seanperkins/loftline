@@ -35,7 +35,8 @@ enum ReliefTools {
                 "level_id": Schema.string("Optional target relief level UUID (defaults to first level)."),
             ], required: ["shape_ids", "profile"])) { raw in
                 let args = Args(raw)
-                let ids = try parseUUIDArray(args.raw["shape_ids"], field: "shape_ids")
+                let ids = try args.uuids("shape_ids")
+                guard !ids.isEmpty else { throw ToolError("\"shape_ids\" must contain at least one UUID.") }
                 let profileKind = try args.requireString("profile")
                 let angle = args.double("angle_degrees") ?? 45.0
                 let profile: ShapeRelief.Profile
@@ -58,7 +59,7 @@ enum ReliefTools {
                 default: throw ToolError("\"height_limit_mode\" must be none, limit, or scale_exact.")
                 }
                 let mode = try parseCombineMode(args.string("combine_mode")) ?? .add
-                let levelID = try parseOptionalUUID(args.string("level_id"), field: "level_id")
+                let levelID = try args.uuid("level_id")
                 let comp = ReliefComponent(
                     id: UUID(),
                     name: args.string("name") ?? "Shape Relief",
@@ -89,12 +90,12 @@ enum ReliefTools {
                 "level_id": Schema.string("Optional target relief level UUID."),
             ], required: ["rail_a_id", "rail_b_id", "cross_section_ids"])) { raw in
                 let args = Args(raw)
-                let railA = try parseRequiredUUID(args.string("rail_a_id"), field: "rail_a_id")
-                let railB = try parseRequiredUUID(args.string("rail_b_id"), field: "rail_b_id")
-                let csIDs = try parseUUIDArray(args.raw["cross_section_ids"], field: "cross_section_ids")
+                let railA = try requireUUID(args, "rail_a_id")
+                let railB = try requireUUID(args, "rail_b_id")
+                let csIDs = try args.uuids("cross_section_ids")
                 guard !csIDs.isEmpty else { throw ToolError("\"cross_section_ids\" must contain at least one UUID.") }
                 let mode = try parseCombineMode(args.string("combine_mode")) ?? .add
-                let levelID = try parseOptionalUUID(args.string("level_id"), field: "level_id")
+                let levelID = try args.uuid("level_id")
                 let comp = ReliefComponent(
                     id: UUID(),
                     name: args.string("name") ?? "Two-Rail Sweep",
@@ -128,10 +129,10 @@ enum ReliefTools {
                 "level_id": Schema.string("Optional target relief level UUID."),
             ], required: ["drive_rail_id", "cross_section_id"])) { raw in
                 let args = Args(raw)
-                let railID = try parseRequiredUUID(args.string("drive_rail_id"), field: "drive_rail_id")
-                let csID = try parseRequiredUUID(args.string("cross_section_id"), field: "cross_section_id")
+                let railID = try requireUUID(args, "drive_rail_id")
+                let csID = try requireUUID(args, "cross_section_id")
                 let mode = try parseCombineMode(args.string("combine_mode")) ?? .add
-                let levelID = try parseOptionalUUID(args.string("level_id"), field: "level_id")
+                let levelID = try args.uuid("level_id")
                 let comp = ReliefComponent(
                     id: UUID(),
                     name: args.string("name") ?? "Extrude Relief",
@@ -178,7 +179,7 @@ enum ReliefTools {
                     return Reply.output("Added relief level \"\(name)\" (\(createdID.uuidString)).",
                                         ["id": createdID.uuidString, "summary": summaryPayload(for: session.project.document)])
                 case "update":
-                    let id = try parseRequiredUUID(args.string("level_id"), field: "level_id")
+                    let id = try requireUUID(args, "level_id")
                     let vis: Bool? = args.raw["visible"] == nil ? nil : args.bool("visible")
                     let mode = try parseCombineMode(args.string("combine_mode"))
                     try mutateDocument(session, action: "Update Relief Level") { doc in
@@ -186,13 +187,13 @@ enum ReliefTools {
                     }
                     return Reply.output("Updated relief level \(id.uuidString).", summaryPayload(for: session.project.document))
                 case "remove":
-                    let id = try parseRequiredUUID(args.string("level_id"), field: "level_id")
+                    let id = try requireUUID(args, "level_id")
                     try mutateDocument(session, action: "Remove Relief Level") { doc in
                         try ReliefCommands.removeLevel(id: id, in: &doc)
                     }
                     return Reply.output("Removed relief level \(id.uuidString).", summaryPayload(for: session.project.document))
                 case "reorder":
-                    let ids = try parseUUIDArray(args.raw["ordered_ids"], field: "ordered_ids")
+                    let ids = try args.uuids("ordered_ids")
                     try mutateDocument(session, action: "Reorder Relief Levels") { doc in
                         try ReliefCommands.reorderLevels(orderedIDs: ids, in: &doc)
                     }
@@ -234,7 +235,7 @@ enum ReliefTools {
                 "fade_percent": Schema.number("Optional linear fade percentage (0 to 100) along X axis."),
             ], required: ["component_id"])) { raw in
                 let args = Args(raw)
-                let id = try parseRequiredUUID(args.string("component_id"), field: "component_id")
+                let id = try requireUUID(args, "component_id")
                 let action = args.string("action") ?? "update"
                 switch action {
                 case "remove":
@@ -283,7 +284,7 @@ enum ReliefTools {
                 "replace_visible": Schema.boolean("Replace visible levels when baking composite (default true)."),
             ])) { raw in
                 let args = Args(raw)
-                let compID = try parseOptionalUUID(args.string("component_id"), field: "component_id")
+                let compID = try args.uuid("component_id")
                 var bakedID = UUID()
                 try mutateDocument(session, action: "Bake 3D Relief") { doc in
                     if let compID {
@@ -383,28 +384,10 @@ enum ReliefTools {
         return mode
     }
 
-    private static func parseRequiredUUID(_ raw: String?, field: String) throws -> UUID {
-        guard let raw, let id = UUID(uuidString: raw) else {
-            throw ToolError("\"\(field)\" must be a valid UUID.")
+    private static func requireUUID(_ args: Args, _ field: String) throws -> UUID {
+        guard let id = try args.uuid(field) else {
+            throw ToolError("\"\(field)\" is required as a UUID.")
         }
         return id
-    }
-
-    private static func parseOptionalUUID(_ raw: String?, field: String) throws -> UUID? {
-        guard let raw else { return nil }
-        guard let id = UUID(uuidString: raw) else {
-            throw ToolError("\"\(field)\" must be a valid UUID.")
-        }
-        return id
-    }
-
-    private static func parseUUIDArray(_ raw: Any?, field: String) throws -> [UUID] {
-        guard let arr = raw as? [String] else {
-            throw ToolError("\"\(field)\" must be an array of UUID strings.")
-        }
-        return try arr.map { s in
-            guard let id = UUID(uuidString: s) else { throw ToolError("\"\(field)\" contains an invalid UUID: \(s).") }
-            return id
-        }
     }
 }

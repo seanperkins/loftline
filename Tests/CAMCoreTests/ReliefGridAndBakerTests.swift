@@ -55,4 +55,21 @@ import Testing
         let decodedEmpty = try ReliefBaker.decode(try ReliefBaker.bake(empty))
         #expect(decodedEmpty.minMaxMaskedHeight() == nil)
     }
+
+    @Test func extremeBoundsFailClosedWithoutIntConversionTrap() throws {
+        // Extreme aspect ratios whose `width / cs` overflows Int.max must throw CAMError instead of trapping.
+        let extremeCases: [Rect2] = [
+            Rect2(x: 0, y: 0, width: 1e36, height: 1),
+            Rect2(x: 0, y: 0, width: 1, height: 1e36),
+            Rect2(x: 0, y: 0, width: 1e200, height: 1e200),
+            Rect2(x: 0, y: 0, width: .infinity, height: 1),
+            Rect2(x: 0, y: 0, width: .nan, height: 1),
+            Rect2(x: 0, y: 0, width: 0, height: 1),
+        ]
+        for bounds in extremeCases {
+            #expect(throws: CAMError.self) {
+                _ = try ReliefGridSpec(bounds: bounds, resolution: .standard)
+            }
+        }
+    }
 }

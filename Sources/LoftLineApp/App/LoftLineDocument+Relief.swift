@@ -40,6 +40,15 @@ extension LoftLineDocument {
         liveReliefEdit = nil
     }
 
+    /// Rebuilds the transient preview draft from the committed relief model with a single
+    /// preview component appended so repeated sheet slider updates replace instead of stacking.
+    func setLiveReliefPreviewComponent(_ component: ReliefComponent) {
+        var draft = document.reliefModel ?? ReliefModel()
+        if draft.levels.isEmpty { draft.levels = [ReliefLevel(name: "Level 1")] }
+        draft.levels[0].components.append(component)
+        liveReliefEdit = draft
+    }
+
     /// Runs a validated `ReliefCommands` mutation as one undoable step, reporting any error in `alert`.
     func performRelief(_ actionName: String, _ mutation: (inout Document) throws -> Void) {
         let hadComponents = document.reliefModel?.hasComponents ?? false

@@ -173,7 +173,7 @@ struct ModelingSidebarView: View {
         .contextMenu {
             Menu("Combine Mode") {
                 ForEach(ReliefCombineMode.allCases, id: \.self) { mode in
-                    Button(modeLabel(mode)) {
+                    Button(mode.displayName) {
                         document.performRelief("Set Level Combine Mode") { doc in
                             try ReliefCommands.updateLevel(id: level.id, combineMode: mode, in: &doc)
                         }
@@ -219,7 +219,7 @@ struct ModelingSidebarView: View {
         .contextMenu {
             Menu("Combine Mode") {
                 ForEach(ReliefCombineMode.allCases, id: \.self) { mode in
-                    Button(modeLabel(mode)) {
+                    Button(mode.displayName) {
                         var updated = comp; updated.combineMode = mode
                         document.performRelief("Change Combine Mode") { doc in
                             try ReliefCommands.updateComponent(updated, in: &doc)
@@ -255,8 +255,11 @@ struct ModelingSidebarView: View {
         let primaryJob = document.document.job(ofSheet: MaterialSheet.primaryID) ?? document.document.job
         let spec = try? ReliefGridSpec(bounds: primaryJob.materialBounds, resolution: model.resolution)
         let u = document.units.abbreviation
-        let deeperIssues = PreflightChecks.modelsDeeperThanStock(document.document)
-            .filter { $0.message.contains("Composite 3D relief") }
+        let tol = document.units == .inch ? 0.0005 : 0.01
+        let exceedsStock: Double? = {
+            guard model.hasComponents, let maxD = document.reliefMaxDepth, maxD > primaryJob.thickness + tol else { return nil }
+            return maxD
+        }()
 
         return VStack(alignment: .leading, spacing: 6) {
             Picker("Resolution", selection: Binding(
@@ -309,8 +312,9 @@ struct ModelingSidebarView: View {
             Toggle("Show 3D Relief in 2D", isOn: $document.showReliefUnderlay)
                 .controlSize(.small)
 
-            if let warn = deeperIssues.first {
-                Label(warn.message, systemImage: "exclamationmark.triangle.fill")
+            if let maxD = exceedsStock {
+                Label("Composite relief reaches \(RulerTicks.label(maxD)) \(u) (deeper than \(RulerTicks.label(primaryJob.thickness)) \(u) primary sheet).",
+                      systemImage: "exclamationmark.triangle.fill")
                     .font(.caption2).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -324,15 +328,6 @@ struct ModelingSidebarView: View {
         case .subtract: return "−"
         case .mergeHigh: return "Max"
         case .mergeLow: return "Min"
-        }
-    }
-
-    private func modeLabel(_ mode: ReliefCombineMode) -> String {
-        switch mode {
-        case .add: return "Add (+)"
-        case .subtract: return "Subtract (−)"
-        case .mergeHigh: return "Merge High (Max)"
-        case .mergeLow: return "Merge Low (Min)"
         }
     }
 

@@ -48,7 +48,7 @@ enum ExtrudeReliefGenerator {
         }
 
         let width = source.stretchToWidth ?? prof.naturalWidth
-        guard width > 1e-9 else {
+        guard width > 1e-9, width.isFinite else {
             try ReliefGeneratorSupport.failOrDiagnose(
                 "Component \"\(componentName)\" extrusion width must be > 0.",
                 componentID: componentID, componentName: componentName,
@@ -59,32 +59,17 @@ enum ExtrudeReliefGenerator {
         let halfW = width * 0.5
         let cs = spec.cellSize
 
-        // Build densely subdivided stations along the drive rail while preserving sharp corners for mitering.
-        var stations: [(pos: Vec2, leftVec: Vec2)] = []
         let pts = sampled.points
         let segCount = pts.count - 1
 
-        // Compute desired total U subdivisions with budget cap.
-        var nuTarget = min(maxNU, max(segCount, Int(ceil(sampled.totalLength / (0.75 * cs)))))
-        var nv = min(maxNV, max(2, Int(ceil(max(width, cs) / (0.75 * cs)))))
+        var nuTarget = SafeInt.clampedCeil(sampled.totalLength / (0.75 * cs), min: 2, max: maxNU)
+        var nv = SafeInt.clampedCeil(max(width, cs) / (0.75 * cs), min: 2, max: maxNV)
         if nuTarget * nv > maxQuads {
             let scale = (Double(maxQuads) / Double(nuTarget * nv)).squareRoot()
-            nuTarget = max(2, Int(floor(Double(nuTarget) * scale)))
-            nv = max(2, Int(floor(Double(nv) * scale)))
+            nuTarget = max(2, SafeInt.clampedFloor(Double(nuTarget) * scale, min: 2, max: maxNU))
+            nv = max(2, SafeInt.clampedFloor(Double(nv) * scale, min: 2, max: maxNV))
         }
 
-        let stepU = sampled.totalLength / Double(nuTarget)
-        let stepV = width / Double(nv)
-        if stepU > 2.0 * cs || stepV > 2.0 * cs {
-            try ReliefGeneratorSupport.failOrDiagnose(
-                "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
-                componentID: componentID, componentName: componentName,
-                strictForCAM: strictForCAM, diagnostics: &diagnostics
-            )
-            if strictForCAM { return (grid, diagnostics) }
-        }
-
-        // Compute unit normals per segment.
         var segNormals: [Vec2] = []
         segNormals.reserveCapacity(segCount)
         for i in 0..<segCount {
@@ -111,7 +96,8 @@ enum ExtrudeReliefGenerator {
             return Vec2(bisector.x * scale, bisector.y * scale)
         }
 
-        let maxStepLen = max(stepU, 1e-6)
+        var stations: [(pos: Vec2, leftVec: Vec2)] = []
+        let targetStepU = max(sampled.totalLength / Double(nuTarget), 1e-6)
         for i in 0..<segCount {
             let p0 = pts[i], p1 = pts[i + 1]
             let segLen = p0.distance(to: p1)
@@ -139,19 +125,16 @@ enum ExtrudeReliefGenerator {
                 nEnd = nCurr
             }
 
-            let sub = max(1, Int(ceil(segLen / maxStepLen)))
+            let sub = SafeInt.clampedCeil(segLen / targetStepU, min: 1, max: maxNU)
             if stations.isEmpty {
                 stations.append((pos: p0, leftVec: nStart))
             } else if !source.miterCorners {
-                // Insert radial fan between previous segment's normal and this segment's normal at corner p0.
                 let prevN = stations[stations.count - 1].leftVec
                 let a0 = atan2(prevN.y, prevN.x)
-                var a1 = atan2(nCurr.y, nCurr.x)
-                var diff = a1 - a0
+                var diff = atan2(nCurr.y, nCurr.x) - a0
                 while diff > .pi { diff -= 2 * .pi }
                 while diff < -.pi { diff += 2 * .pi }
-                a1 = a0 + diff
-                let fanSteps = max(1, Int(ceil(abs(diff) / (.pi / 12.0))))
+                let fanSteps = SafeInt.clampedCeil(abs(diff) / (.pi / 12.0), min: 1, max: 48)
                 for f in 1...fanSteps {
                     let ang = a0 + diff * (Double(f) / Double(fanSteps))
                     stations.append((pos: p0, leftVec: Vec2(cos(ang), sin(ang))))
@@ -159,15 +142,48 @@ enum ExtrudeReliefGenerator {
             }
             for s in 1...sub {
                 let t = Double(s) / Double(sub)
-                let pos = p0.lerp(to: p1, t)
-                let left = nStart.lerp(to: nEnd, t)
-                stations.append((pos: pos, leftVec: left))
+                stations.append((pos: p0.lerp(to: p1, t), leftVec: nStart.lerp(to: nEnd, t)))
             }
         }
 
         guard stations.count >= 2 else { return (grid, diagnostics) }
 
-        // Precompute cross-section heights across V.
+        // Enforce the 16M quad budget on ACTUAL generated stations (including per-segment steps and fans).
+        let actualSteps = stations.count - 1
+        let (actualQuads, ovQ) = actualSteps.multipliedReportingOverflow(by: nv)
+        if ovQ || actualQuads > maxQuads {
+            let maxNVForSteps = maxQuads / max(1, actualSteps)
+            if maxNVForSteps >= 2 {
+                nv = min(nv, maxNVForSteps)
+            } else {
+                nv = 2
+                let maxStations = max(2, maxQuads / nv + 1)
+                var downsampled: [(pos: Vec2, leftVec: Vec2)] = []
+                downsampled.reserveCapacity(maxStations)
+                let lastIdx = stations.count - 1
+                for k in 0..<maxStations {
+                    let idx = Int((Double(k) / Double(maxStations - 1) * Double(lastIdx)).rounded())
+                    downsampled.append(stations[min(lastIdx, max(0, idx))])
+                }
+                stations = downsampled
+            }
+        }
+
+        // Verify actual post-cap worst-case U and V spacing.
+        var maxActualStepU = 0.0
+        for k in 1..<stations.count {
+            let d = stations[k - 1].pos.distance(to: stations[k].pos)
+            if d > maxActualStepU { maxActualStepU = d }
+        }
+        let actualStepV = width / Double(nv)
+        if maxActualStepU > 2.0 * cs || actualStepV > 2.0 * cs {
+            try ReliefGeneratorSupport.failOrDiagnose(
+                "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
+                componentID: componentID, componentName: componentName,
+                strictForCAM: strictForCAM, diagnostics: &diagnostics
+            )
+        }
+
         var profileZ = [Double](repeating: 0, count: nv + 1)
         let invNV = 1.0 / Double(nv)
         for j in 0...nv { profileZ[j] = prof.eval(v: Double(j) * invNV) }

@@ -273,6 +273,7 @@ public enum ReliefCommands {
         guard let model = doc.reliefModel else { return [] }
         let parked = NestSheets.parkedLayerIDs(in: doc)
         let keepOut = Fixtures.keepOutLayerIDs(in: doc)
+        let primaryJob = doc.job(ofSheet: MaterialSheet.primaryID) ?? doc.job
         var out: [ReliefDiagnostic] = []
         for level in model.levels {
             for comp in level.components {
@@ -290,10 +291,15 @@ public enum ReliefCommands {
                         out.append(ReliefDiagnostic(componentID: comp.id, componentName: comp.name,
                                                     message: "References vector \"\(shape.name)\" on a clamp / keep-out layer."))
                     }
-                    if let layer = doc.layer(id: shape.layerID),
-                       let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
-                        out.append(ReliefDiagnostic(componentID: comp.id, componentName: comp.name,
-                                                    message: "References vector \"\(shape.name)\" on a secondary material sheet."))
+                    if let layer = doc.layer(id: shape.layerID) {
+                        if let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
+                            out.append(ReliefDiagnostic(componentID: comp.id, componentName: comp.name,
+                                                        message: "References vector \"\(shape.name)\" on a secondary material sheet."))
+                        }
+                        if primaryJob.isTwoSided && layer.side == .bottom {
+                            out.append(ReliefDiagnostic(componentID: comp.id, componentName: comp.name,
+                                                        message: "References vector \"\(shape.name)\" on the bottom side (composite reliefs are top-side only)."))
+                        }
                     }
                 }
             }

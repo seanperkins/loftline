@@ -10,8 +10,7 @@ import UniformTypeIdentifiers
 import CStb
 #endif
 
-/// Raster image helpers. Existing `png(width:height:samples:components:)` preserves CMYK behavior
-/// for `components == 4`; relief heightfields/depth maps use the explicit RGBA8/16-bit helpers below.
+/// Raster image helpers (`png(..., components: 4)` encodes CMYK; RGBA8/16-bit relief helpers live below).
 public enum RasterCodec {
     private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
     private static let maxDimension = 16_384
@@ -134,6 +133,7 @@ public enum RasterCodec {
                 while true {
                     stream.dst_ptr = dstBase
                     stream.dst_size = dstBuf.count
+                    let prevSrcSize = stream.src_size
                     let flags = Int32(COMPRESSION_STREAM_FINALIZE.rawValue)
                     let status = compression_stream_process(&stream, flags)
                     let produced = dstBuf.count - stream.dst_size
@@ -143,7 +143,7 @@ public enum RasterCodec {
                     case COMPRESSION_STATUS_END:
                         return true
                     case COMPRESSION_STATUS_OK:
-                        if produced == 0 && stream.src_size == 0 { return false }
+                        if produced == 0 && stream.src_size == prevSrcSize { return false }
                         continue
                     default:
                         return false
@@ -201,7 +201,7 @@ extension RasterCodec {
         return out as Data
     }
 
-    /// 8-bit Gray, RGB or CMYK samples → PNG (preserves existing CMYK behavior for `components == 4`).
+    /// 8-bit Gray, RGB or CMYK samples → PNG.
     public static func png(width: Int, height: Int, samples: [UInt8], components: Int) -> Data? {
         let space: CGColorSpace = components == 1 ? CGColorSpaceCreateDeviceGray()
             : components == 4 ? CGColorSpaceCreateDeviceCMYK() : CGColorSpaceCreateDeviceRGB()
@@ -309,8 +309,9 @@ extension RasterCodec {
         let isPremul = (alpha == .premultipliedLast || alpha == .premultipliedFirst)
         let hasAlpha = (alpha == .last || alpha == .first || alpha == .premultipliedLast || alpha == .premultipliedFirst)
 
-        if !isFloat, (bpc == 8 || bpc == 16), (model == .monochrome || model == .rgb),
-           (channels == 1 || channels == 2 || channels == 3 || channels == 4),
+        let validChannelLayout = (model == .monochrome && (channels == 1 || channels == 2))
+            || (model == .rgb && (channels == 3 || channels == 4))
+        if !isFloat, (bpc == 8 || bpc == 16), validChannelLayout,
            let rawCF = img.dataProvider?.data, let ptr = CFDataGetBytePtr(rawCF) {
             let bytesPerSample = bpc / 8
             let bytesPerPixel = channels * bytesPerSample
@@ -416,7 +417,7 @@ extension RasterCodec {
     /// Any readable image → PNG (nil when it cannot be decoded).
     public static func png(fromEncoded data: Data) -> Data? { PortableImage(data: data)?.png }
 
-    /// 8-bit Gray, RGB or CMYK samples → PNG (preserves existing CMYK behavior for `components == 4`).
+    /// 8-bit Gray, RGB or CMYK samples → PNG.
     public static func png(width: Int, height: Int, samples: [UInt8], components: Int) -> Data? {
         var rgba = [UInt8](repeating: 255, count: width * height * 4)
         for i in 0..<(width * height) {

@@ -76,4 +76,34 @@ import Testing
         let candidates = OperationEditor.restCandidates(before: compOp2.id, target: .compositeRelief, in: project)
         #expect(candidates.map(\.id) == [compOp1.id])
     }
+
+    @Test func liveReliefPreviewComponentReplacesInsteadOfStacking() throws {
+        var docModel = Document(name: "SheetPrev", units: .inch, job: JobSetup(width: 8, height: 8, thickness: 0.75))
+        let circle = Shape(name: "C", layerID: docModel.defaultLayerID,
+                           paths: [ShapeFactory.circle(center: Vec2(4, 4), radius: 1.5)])
+        docModel.add(circle)
+        let existing = ReliefComponent(name: "Existing",
+                                       source: .shape(ShapeRelief(shapeIDs: [circle.id], profile: .flat)),
+                                       baseHeight: 0.1)
+        try ReliefCommands.addComponent(existing, in: &docModel)
+
+        let doc = LoftLineDocument(project: LoftLineProject(document: docModel), toolLibrary: AppTestSupport.library())
+        let previewID = UUID()
+        for deg in [20.0, 40.0, 60.0, 80.0] {
+            let previewComp = ReliefComponent(
+                id: previewID,
+                name: "Draft",
+                source: .shape(ShapeRelief(shapeIDs: [circle.id], profile: .curved(angleDegrees: deg)))
+            )
+            doc.setLiveReliefPreviewComponent(previewComp)
+        }
+        // Repeated preview updates must keep exactly 2 components (1 committed + 1 draft), never 5!
+        #expect(doc.effectiveReliefModel?.levels[0].components.count == 2)
+        #expect(doc.effectiveReliefModel?.levels[0].components.last?.id == previewID)
+        #expect(doc.document.reliefModel?.levels[0].components.count == 1)
+
+        doc.cancelLiveReliefEdit()
+        #expect(doc.liveReliefEdit == nil)
+        #expect(doc.effectiveReliefModel?.levels[0].components.count == 1)
+    }
 }

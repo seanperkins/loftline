@@ -3,36 +3,40 @@ import Foundation
 
 /// Shared helpers for relief component generators.
 enum ReliefGeneratorSupport {
-    /// Resolves a referenced shape ensuring it belongs to an active, non-parked, non-keep-out primary-sheet layer.
+    /// Resolves a referenced shape ensuring it belongs to an active, non-parked, non-keep-out,
+    /// top-side primary-sheet layer with finite, in-range coordinates.
     static func resolveShape(id: UUID, in document: Document, componentID: UUID, componentName: String,
                              role: String, strictForCAM: Bool,
                              diagnostics: inout [ReliefDiagnostic]) throws -> Shape? {
+        func reject(_ msg: String) throws -> Shape? {
+            try failOrDiagnose(msg, componentID: componentID, componentName: componentName,
+                               strictForCAM: strictForCAM, diagnostics: &diagnostics)
+            return nil
+        }
         guard let shape = document.shape(id: id) else {
-            let msg = "Component \"\(componentName)\" references a missing \(role) vector (\(id.uuidString))."
-            if strictForCAM { throw CAMError.invalidParameter(msg) }
-            diagnostics.append(ReliefDiagnostic(componentID: componentID, componentName: componentName, message: msg))
-            return nil
+            return try reject("Component \"\(componentName)\" references a missing \(role) vector (\(id.uuidString)).")
         }
-        let parked = NestSheets.parkedLayerIDs(in: document)
-        if parked.contains(shape.layerID) {
-            let msg = "Component \"\(componentName)\" references a \(role) vector on a parked nest sheet."
-            if strictForCAM { throw CAMError.invalidParameter(msg) }
-            diagnostics.append(ReliefDiagnostic(componentID: componentID, componentName: componentName, message: msg))
-            return nil
+        if NestSheets.parkedLayerIDs(in: document).contains(shape.layerID) {
+            return try reject("Component \"\(componentName)\" references a \(role) vector on a parked nest sheet.")
         }
-        let keepOut = Fixtures.keepOutLayerIDs(in: document)
-        if keepOut.contains(shape.layerID) {
-            let msg = "Component \"\(componentName)\" references a \(role) vector on a clamp / keep-out layer."
-            if strictForCAM { throw CAMError.invalidParameter(msg) }
-            diagnostics.append(ReliefDiagnostic(componentID: componentID, componentName: componentName, message: msg))
-            return nil
+        if Fixtures.keepOutLayerIDs(in: document).contains(shape.layerID) {
+            return try reject("Component \"\(componentName)\" references a \(role) vector on a clamp / keep-out layer.")
         }
-        if let layer = document.layer(id: shape.layerID),
-           let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
-            let msg = "Component \"\(componentName)\" references a \(role) vector on a secondary material sheet."
-            if strictForCAM { throw CAMError.invalidParameter(msg) }
-            diagnostics.append(ReliefDiagnostic(componentID: componentID, componentName: componentName, message: msg))
-            return nil
+        let primaryJob = document.job(ofSheet: MaterialSheet.primaryID) ?? document.job
+        if let layer = document.layer(id: shape.layerID) {
+            if let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
+                return try reject("Component \"\(componentName)\" references a \(role) vector on a secondary material sheet.")
+            }
+            if primaryJob.isTwoSided && layer.side == .bottom {
+                return try reject("Component \"\(componentName)\" references a \(role) vector on the bottom side (composite reliefs are top-side only).")
+            }
+        }
+        let b = shape.bounds()
+        if !b.isEmpty,
+           (!b.min.x.isFinite || !b.min.y.isFinite || !b.max.x.isFinite || !b.max.y.isFinite
+            || abs(b.min.x) > ReliefModel.maxMagnitude || abs(b.min.y) > ReliefModel.maxMagnitude
+            || abs(b.max.x) > ReliefModel.maxMagnitude || abs(b.max.y) > ReliefModel.maxMagnitude) {
+            return try reject("Component \"\(componentName)\" references a \(role) vector whose coordinates exceed ±\(ReliefModel.maxMagnitude).")
         }
         return shape
     }
@@ -64,6 +68,7 @@ enum ReliefGeneratorSupport {
             for i in loop.indices {
                 let a = loop[j], b = loop[i]
                 j = i
+                guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite else { continue }
                 if abs(a.y - b.y) <= 1e-12 { continue }
                 if a.y < b.y {
                     edges.append(Edge(yMin: a.y, yMax: b.y, xAtYMin: a.x, dxPerY: (b.x - a.x) / (b.y - a.y)))
@@ -78,8 +83,11 @@ enum ReliefGeneratorSupport {
         }
         guard !edges.isEmpty else { return 0 }
 
-        let jStart = max(0, Int(floor((globalMinY - oy) * invCS)))
-        let jEnd = min(rows - 1, Int(ceil((globalMaxY - oy) * invCS)))
+        let fMinJ = (globalMinY - oy) * invCS
+        let fMaxJ = (globalMaxY - oy) * invCS
+        if fMaxJ < 0 || fMinJ > Double(rows - 1) { return 0 }
+        let jStart = SafeInt.clampedFloor(fMinJ, min: 0, max: rows - 1)
+        let jEnd = SafeInt.clampedCeil(fMaxJ, min: 0, max: rows - 1)
         guard jStart <= jEnd else { return 0 }
 
         var filled = 0
@@ -92,7 +100,8 @@ enum ReliefGeneratorSupport {
                 xs.removeAll(keepingCapacity: true)
                 for e in edges {
                     if y >= e.yMin && y < e.yMax {
-                        xs.append(e.xAtYMin + (y - e.yMin) * e.dxPerY)
+                        let x = e.xAtYMin + (y - e.yMin) * e.dxPerY
+                        if x.isFinite { xs.append(x) }
                     }
                 }
                 guard xs.count >= 2 else { continue }
@@ -102,8 +111,11 @@ enum ReliefGeneratorSupport {
                 while idx + 1 < xs.count {
                     let x0 = xs[idx], x1 = xs[idx + 1]
                     idx += 2
-                    let i0 = max(0, Int(ceil((x0 - ox) * invCS)))
-                    let i1 = min(cols - 1, Int(floor((x1 - ox) * invCS)))
+                    let fi0 = (x0 - ox) * invCS
+                    let fi1 = (x1 - ox) * invCS
+                    if fi1 < 0 || fi0 > Double(cols - 1) { continue }
+                    let i0 = SafeInt.clampedCeil(fi0, min: 0, max: cols - 1)
+                    let i1 = SafeInt.clampedFloor(fi1, min: 0, max: cols - 1)
                     if i0 <= i1 {
                         for i in i0...i1 {
                             if base[rowBase + i] == 0 {
@@ -126,24 +138,22 @@ enum ReliefGeneratorSupport {
         }
         let segments: [Segment]
         let naturalWidth: Double
-        let naturalHeight: Double
 
         init?(shape: Shape, reverse: Bool, tolerance: Double) {
             guard let path = shape.paths.first else { return nil }
             let pts = path.flattened(tolerance: tolerance)
             guard pts.count >= 2 else { return nil }
             var minX = Double.infinity, maxX = -Double.infinity
-            var minY = Double.infinity, maxY = -Double.infinity
+            var minY = Double.infinity
             for p in pts {
+                guard p.x.isFinite, p.y.isFinite else { return nil }
                 if p.x < minX { minX = p.x }
                 if p.x > maxX { maxX = p.x }
                 if p.y < minY { minY = p.y }
-                if p.y > maxY { maxY = p.y }
             }
             let width = maxX - minX
-            guard width > 1e-9 else { return nil }
+            guard width > 1e-9, width.isFinite else { return nil }
             self.naturalWidth = width
-            self.naturalHeight = maxY - minY
             let invW = 1.0 / width
             var segs: [Segment] = []
             segs.reserveCapacity(pts.count)
@@ -194,33 +204,12 @@ enum ReliefGeneratorSupport {
         let cumulative: [Double]
         let totalLength: Double
         let isClosed: Bool
-        /// Original segment boundaries in normalized `[0, 1]` parameter (for `sweepBetweenSpans`).
-        let spanFractions: [Double]
 
         init?(path: Path, tolerance: Double, reverse: Bool = false) {
             var pts = path.flattened(tolerance: tolerance)
             guard pts.count >= 2 else { return nil }
             if reverse { pts.reverse() }
-            if path.isClosed, let first = pts.first, let last = pts.last,
-               first.distance(to: last) > 1e-9 {
-                pts.append(first)
-            }
-            var cum = [Double](repeating: 0, count: pts.count)
-            var total = 0.0
-            for i in 1..<pts.count {
-                total += pts[i - 1].distance(to: pts[i])
-                cum[i] = total
-            }
-            guard total > 1e-9 else { return nil }
-            self.points = pts
-            self.cumulative = cum
-            self.totalLength = total
-            self.isClosed = path.isClosed
-            // Compute span fractions based on original segment count.
-            let segCount = max(1, path.segments.count)
-            var fracs = [Double](repeating: 0, count: segCount + 1)
-            for k in 0...segCount { fracs[k] = Double(k) / Double(segCount) }
-            self.spanFractions = fracs
+            self.init(points: pts, isClosed: path.isClosed)
         }
 
         init?(points rawPoints: [Vec2], isClosed: Bool) {
@@ -232,15 +221,16 @@ enum ReliefGeneratorSupport {
             var cum = [Double](repeating: 0, count: pts.count)
             var total = 0.0
             for i in 1..<pts.count {
-                total += pts[i - 1].distance(to: pts[i])
+                let d = pts[i - 1].distance(to: pts[i])
+                guard d.isFinite else { return nil }
+                total += d
                 cum[i] = total
             }
-            guard total > 1e-9 else { return nil }
+            guard total > 1e-9, total.isFinite else { return nil }
             self.points = pts
             self.cumulative = cum
             self.totalLength = total
             self.isClosed = isClosed
-            self.spanFractions = [0, 1]
         }
 
         /// Rotates a closed rail so its start vertex is the vertex closest to `target`.

@@ -26,10 +26,15 @@ enum DepthMapReliefGenerator {
         let ox = spec.origin.x, oy = spec.origin.y
         let cs = spec.cellSize, invCS = 1.0 / cs
 
-        let i0 = max(0, Int(floor((rect.min.x - ox) * invCS)))
-        let i1 = min(cols - 1, Int(ceil((rect.max.x - ox) * invCS)))
-        let j0 = max(0, Int(floor((rect.min.y - oy) * invCS)))
-        let j1 = min(rows - 1, Int(ceil((rect.max.y - oy) * invCS)))
+        let fi0 = (rect.min.x - ox) * invCS
+        let fi1 = (rect.max.x - ox) * invCS
+        let fj0 = (rect.min.y - oy) * invCS
+        let fj1 = (rect.max.y - oy) * invCS
+        if fi1 < 0 || fi0 > Double(cols - 1) || fj1 < 0 || fj0 > Double(rows - 1) { return (grid, diagnostics) }
+        let i0 = SafeInt.clampedFloor(fi0, min: 0, max: cols - 1)
+        let i1 = SafeInt.clampedCeil(fi1, min: 0, max: cols - 1)
+        let j0 = SafeInt.clampedFloor(fj0, min: 0, max: rows - 1)
+        let j1 = SafeInt.clampedCeil(fj1, min: 0, max: rows - 1)
         guard i0 <= i1, j0 <= j1 else { return (grid, diagnostics) }
 
         let invRectW = 1.0 / rect.width

@@ -127,18 +127,22 @@ public enum DesignPreview {
             let span = max(mm.max - mm.min, 1e-9)
             let pMin = pic.pixel(Vec2(material.min.x, material.max.y))
             let pMax = pic.pixel(Vec2(material.max.x, material.min.y))
-            let x0 = max(0, Int(floor(pMin.x))), x1 = min(width - 1, Int(ceil(pMax.x)))
-            let y0 = max(0, Int(floor(pMin.y))), y1 = min(height - 1, Int(ceil(pMax.y)))
-            if x0 <= x1 && y0 <= y1 {
-                for py in y0...y1 {
-                    let wy = origin.y + (Double(height) - (Double(py) + 0.5)) / scale
-                    for px in x0...x1 {
-                        let wx = origin.x + (Double(px) + 0.5) / scale
-                        let s = eval.grid.sampleBilinear(x: wx, y: wy)
-                        if s.valid {
-                            let t = min(1.0, max(0.0, (s.height - mm.min) / span))
-                            let shade = UInt8(max(0, min(255, Int((110.0 + t * 130.0).rounded()))))
-                            pic.set(px, py, RGB(r: shade, g: shade, b: shade))
+            if pMin.x.isFinite && pMin.y.isFinite && pMax.x.isFinite && pMax.y.isFinite {
+                let x0 = Int(min(Double(width - 1), max(0.0, floor(pMin.x))))
+                let x1 = Int(min(Double(width - 1), max(0.0, ceil(pMax.x))))
+                let y0 = Int(min(Double(height - 1), max(0.0, floor(pMin.y))))
+                let y1 = Int(min(Double(height - 1), max(0.0, ceil(pMax.y))))
+                if x0 <= x1 && y0 <= y1 {
+                    for py in y0...y1 {
+                        let wy = origin.y + (Double(height) - (Double(py) + 0.5)) / scale
+                        for px in x0...x1 {
+                            let wx = origin.x + (Double(px) + 0.5) / scale
+                            let s = eval.grid.sampleBilinear(x: wx, y: wy)
+                            if s.valid {
+                                let t = min(1.0, max(0.0, (s.height - mm.min) / span))
+                                let shade = UInt8(max(0, min(255, Int((110.0 + t * 130.0).rounded()))))
+                                pic.set(px, py, RGB(r: shade, g: shade, b: shade))
+                            }
                         }
                     }
                 }

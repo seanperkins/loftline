@@ -326,13 +326,6 @@ final class UIHarness {
         case "preview3DMode":
             doc.preview3DMode = step.value == "model" ? .model : .toolpath
             await settle(0.5)
-        case "selectReliefComponent":
-            if let name = step.name,
-               let comp = doc.document.reliefModel?.allComponents.first(where: { $0.name == name }) {
-                doc.sidebarTab = .modeling
-                doc.selectedReliefComponentID = comp.id
-            }
-            await settle()
         case "seedRelief":
             let closedShapes = doc.document.shapes.filter { $0.paths.contains(where: \.isClosed) }
             if let first = closedShapes.first {

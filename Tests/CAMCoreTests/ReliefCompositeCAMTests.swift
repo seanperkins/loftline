@@ -201,4 +201,59 @@ import Testing
         let upgraded = try ToolpathTemplate.decode(from: v2Data)
         #expect(upgraded.formatVersion == 3)
     }
+
+    @Test func compositeBoundaryShapeIDsFailClosedNeverFallingBackToFullBoard() throws {
+        let (lib, ball, _, _) = makeTools()
+        var job = JobSetup(width: 6, height: 6, thickness: 0.75)
+        job.twoSided = TwoSidedSetup(flip: .leftRight, bottomZZero: .spoilboard)
+        var doc = Document(name: "BoundFailClosed", units: .inch, job: job)
+
+        var keepOutLayer = Layer(name: "Clamps"); keepOutLayer.keepOut = LayerKeepOut(height: 0.5)
+        var bottomLayer = Layer(name: "Bottom"); bottomLayer.side = .bottom; bottomLayer.sheetID = MaterialSheet.primaryID
+        let secSheetID = UUID()
+        var secLayer = Layer(name: "Sec"); secLayer.sheetID = secSheetID
+        var parkedLayer = Layer(name: "ParkedSheet"); parkedLayer.sheet = SheetSlot(number: 2, offset: Vec2(7, 0))
+        doc.layers.append(contentsOf: [keepOutLayer, bottomLayer, secLayer, parkedLayer])
+        doc.otherSheets = [MaterialSheet(id: secSheetID, name: "Sheet 2", job: JobSetup(width: 6, height: 6, thickness: 0.75))]
+
+        let domeShape = Shape(name: "Dome", layerID: doc.defaultLayerID,
+                              paths: [ShapeFactory.circle(center: Vec2(3, 3), radius: 1.5)])
+        let keepOutShape = Shape(name: "Clamp", layerID: keepOutLayer.id,
+                                 paths: [ShapeFactory.rectangle(Rect2(x: 1, y: 1, width: 2, height: 2))])
+        let botShape = Shape(name: "Bot", layerID: bottomLayer.id,
+                             paths: [ShapeFactory.rectangle(Rect2(x: 1, y: 1, width: 2, height: 2))])
+        let secShape = Shape(name: "Sec", layerID: secLayer.id,
+                             paths: [ShapeFactory.rectangle(Rect2(x: 1, y: 1, width: 2, height: 2))])
+        let openShape = Shape(name: "Open", layerID: doc.defaultLayerID,
+                              paths: [Path(start: Vec2(1, 1), segments: [.line(to: Vec2(4, 1))])])
+        let parkedShape = Shape(name: "Parked", layerID: parkedLayer.id,
+                                paths: [ShapeFactory.rectangle(Rect2(x: 8, y: 1, width: 2, height: 2))])
+        doc.shapes.append(contentsOf: [domeShape, keepOutShape, botShape, secShape, openShape, parkedShape])
+
+        let comp = ReliefComponent(name: "Dome",
+                                   source: .shape(ShapeRelief(shapeIDs: [domeShape.id], profile: .curved(angleDegrees: 45))))
+        doc.reliefModel = ReliefModel(levels: [ReliefLevel(name: "L1", components: [comp])])
+
+        let badBoundaryIDs: [UUID] = [UUID(), keepOutShape.id, botShape.id, secShape.id, openShape.id, parkedShape.id]
+        for badID in badBoundaryIDs {
+            var params = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
+            params.roughing.isEnabled = false
+            params.finishing.stepover = 0.1
+            params.boundaryShapeIDs = [badID]
+            let op = Relief3DOperation(setup: OperationSetup(name: "BadBound", toolID: ball.id), params: params)
+            #expect(throws: CAMError.self) {
+                _ = try op.generate(in: CAMContext(document: doc, tools: lib))
+            }
+        }
+
+        // Direct CAMCore AnyOperation.generate also rejects secondary-sheet and bottom-side composite projections!
+        for badProjID in [secShape.id, botShape.id] {
+            var setup = OperationSetup(name: "BadProj", toolID: ball.id, shapeIDs: [badProjID])
+            setup.projectOntoModelID = ReliefModel.compositeSentinelID
+            let op = AnyOperation.profile(ProfileOperation(setup: setup, params: ProfileParameters()))
+            #expect(throws: CAMError.self) {
+                _ = try op.generate(in: CAMContext(document: doc, tools: lib))
+            }
+        }
+    }
 }

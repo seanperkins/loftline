@@ -202,12 +202,16 @@ enum ExactPolygonEDT {
         var bestDistSq = [Double](repeating: .infinity, count: count)
         var nearestSeg = [Int32](repeating: -1, count: count)
 
-        // Step 1: Seed boundary-band cells (±1 cell around each segment's AABB).
         for (sIdx, seg) in orderedSegs.enumerated() {
-            let i0 = max(0, Int(floor((seg.minX - ox) * invCS)) - 1)
-            let i1 = min(cols - 1, Int(ceil((seg.maxX - ox) * invCS)) + 1)
-            let j0 = max(0, Int(floor((seg.minY - oy) * invCS)) - 1)
-            let j1 = min(rows - 1, Int(ceil((seg.maxY - oy) * invCS)) + 1)
+            let fi0 = (seg.minX - ox) * invCS - 1
+            let fi1 = (seg.maxX - ox) * invCS + 1
+            let fj0 = (seg.minY - oy) * invCS - 1
+            let fj1 = (seg.maxY - oy) * invCS + 1
+            if fi1 < 0 || fi0 > Double(cols - 1) || fj1 < 0 || fj0 > Double(rows - 1) { continue }
+            let i0 = SafeInt.clampedFloor(fi0, min: 0, max: cols - 1)
+            let i1 = SafeInt.clampedCeil(fi1, min: 0, max: cols - 1)
+            let j0 = SafeInt.clampedFloor(fj0, min: 0, max: rows - 1)
+            let j1 = SafeInt.clampedCeil(fj1, min: 0, max: rows - 1)
             guard i0 <= i1, j0 <= j1 else { continue }
             let sid = Int32(sIdx)
             for j in j0...j1 {
@@ -226,7 +230,6 @@ enum ExactPolygonEDT {
             }
         }
 
-        // Step 2: Two-pass 8-SSED segment-ID propagation (re-projecting continuous segment distance).
         bestDistSq.withUnsafeMutableBufferPointer { distBuf in
             nearestSeg.withUnsafeMutableBufferPointer { segBuf in
                 mask.withUnsafeBufferPointer { maskBuf in
@@ -284,7 +287,6 @@ enum ExactPolygonEDT {
             }
         }
 
-        // Step 3: Parallel BVH exactness certification + sqrt.
         var out = [Double](repeating: 0, count: count)
         let bandCount = rows >= 64 ? min(16, max(1, rows / 32)) : 1
         let rowsPerBand = (rows + bandCount - 1) / bandCount

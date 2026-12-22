@@ -176,7 +176,7 @@ import Testing
         let res = try ReliefCompositor.evaluate(model: model, document: doc, strictForCAM: true)
 
         var mesh = HeightfieldMesh()
-        let changed = mesh.update(from: res.grid, thickness: doc.job.thickness, zPlacement: model.zPlacement,
+        let changed = mesh.update(from: res.grid, thickness: doc.job.thickness,
                                   datum: res.datum, dirty: nil, maxVertices: 40_000)
         #expect(changed)
         #expect(mesh.vertexCount > 100 && mesh.triangleCount > 100)
@@ -186,9 +186,15 @@ import Testing
 
         // Incremental dirty rect update succeeds cleanly
         let dirty = Heightfield.CellRect(minI: 10, maxI: 30, minJ: 10, maxJ: 30)
-        let dirtyUpdated = mesh.update(from: res.grid, thickness: doc.job.thickness, zPlacement: model.zPlacement,
+        let dirtyUpdated = mesh.update(from: res.grid, thickness: doc.job.thickness,
                                        datum: res.datum, dirty: dirty, maxVertices: 40_000)
         #expect(dirtyUpdated)
+
+        // Out-of-range dirty rect is a safe no-op (never traps on reversed range)
+        let oobDirty = Heightfield.CellRect(minI: 999_999, maxI: 1_000_010, minJ: 999_999, maxJ: 1_000_010)
+        let oobUpdated = mesh.update(from: res.grid, thickness: doc.job.thickness,
+                                     datum: res.datum, dirty: oobDirty, maxVertices: 40_000)
+        #expect(!oobUpdated)
 
         // Watertight exportMesh
         let exported = ReliefCompositor.exportMesh(from: res)

@@ -47,23 +47,10 @@ public final class ReliefEvaluationCache: @unchecked Sendable {
         self.maxBytes = max(1, maxBytes)
     }
 
-    public var currentBytes: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return totalBytes
-    }
-
     public var entryCount: Int {
         lock.lock()
         defer { lock.unlock() }
         return entries.count
-    }
-
-    public func clear() {
-        lock.lock()
-        defer { lock.unlock() }
-        entries.removeAll()
-        totalBytes = 0
     }
 
     public func lookup(_ key: Key) -> ReliefGrid? {

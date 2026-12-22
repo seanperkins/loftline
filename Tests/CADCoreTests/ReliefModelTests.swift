@@ -33,7 +33,7 @@ import Testing
             ReliefComponent(id: UUID(), name: "Sweep", combineMode: .mergeHigh,
                             source: .twoRailSweep(TwoRailSweepRelief(railAID: UUID(), railBID: UUID(),
                                                                      crossSections: [.init(shapeID: UUID(), position: 0.5)],
-                                                                     scaleHeightWithWidth: true, sweepBetweenSpans: true,
+                                                                     scaleHeightWithWidth: true,
                                                                      reverseRailB: true, alignClosedRails: false, fillCenter: true))),
             ReliefComponent(id: UUID(), name: "Extrude", combineMode: .subtract,
                             source: .extrude(ExtrudeRelief(driveRailID: UUID(), crossSectionID: UUID(),

@@ -19,14 +19,20 @@ enum TriangleRasterizer {
 
         @inline(__always)
         init?(a: Vec3, b: Vec3, c: Vec3, origin: Vec2, invCS: Double, cols: Int, rows: Int) {
+            guard a.isFinite, b.isFinite, c.isFinite else { return nil }
             let minX = min(a.x, min(b.x, c.x))
             let maxX = max(a.x, max(b.x, c.x))
             let minY = min(a.y, min(b.y, c.y))
             let maxY = max(a.y, max(b.y, c.y))
-            let i0 = max(0, Int(floor((minX - origin.x) * invCS + 0.5)))
-            let i1 = min(cols - 1, Int(floor((maxX - origin.x) * invCS + 0.5)))
-            let j0 = max(0, Int(floor((minY - origin.y) * invCS + 0.5)))
-            let j1 = min(rows - 1, Int(floor((maxY - origin.y) * invCS + 0.5)))
+            let fi0 = (minX - origin.x) * invCS + 0.5
+            let fi1 = (maxX - origin.x) * invCS + 0.5
+            let fj0 = (minY - origin.y) * invCS + 0.5
+            let fj1 = (maxY - origin.y) * invCS + 0.5
+            if fi1 < 0 || fi0 > Double(cols - 1) || fj1 < 0 || fj0 > Double(rows - 1) { return nil }
+            let i0 = SafeInt.clampedFloor(fi0, min: 0, max: cols - 1)
+            let i1 = SafeInt.clampedFloor(fi1, min: 0, max: cols - 1)
+            let j0 = SafeInt.clampedFloor(fj0, min: 0, max: rows - 1)
+            let j1 = SafeInt.clampedFloor(fj1, min: 0, max: rows - 1)
             guard i0 <= i1, j0 <= j1 else { return nil }
 
             let rawArea2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)

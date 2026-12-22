@@ -82,6 +82,19 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
         let cleared = startDepth
         if cleared > 0 { for i in tps.indices { tps[i].clearedDepth = cleared } }
         if let modelID = setup.projectOntoModelID, kind != .relief3D {
+            if modelID == ReliefModel.compositeSentinelID {
+                let primaryJob = ctx.document.job(ofSheet: MaterialSheet.primaryID) ?? ctx.document.job
+                for sid in setup.shapeIDs {
+                    guard let shape = ctx.document.shape(id: sid),
+                          let layer = ctx.document.layer(id: shape.layerID) else { continue }
+                    if let sheetID = layer.sheetID, sheetID != MaterialSheet.primaryID {
+                        throw CAMError.invalidParameter("Composite 3D relief projection is only supported on the primary material sheet.")
+                    }
+                    if primaryJob.isTwoSided && layer.side == .bottom {
+                        throw CAMError.invalidParameter("Composite 3D relief projection is only supported on the top side.")
+                    }
+                }
+            }
             // Projection drops every point to the carved surface, which an earlier operation cut
             // away: what the tool enters is the cut it was given, so the drop counts as cleared.
             let before = tps.map(\.minCutZ)

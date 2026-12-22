@@ -62,7 +62,6 @@ public enum ReliefCompositor {
             }
         }
 
-        // Validate all masked heights are finite.
         for k in composite.mask.indices where composite.mask[k] != 0 {
             if !composite.heights[k].isFinite {
                 throw CAMError.invalidParameter("Composite relief produced a non-finite height value.")
@@ -202,39 +201,44 @@ public enum ReliefCompositor {
         guard cellSize > 0, cellSize.isFinite else {
             throw CAMError.invalidParameter("Heightmap resolution must be > 0")
         }
-        guard !area.isEmpty else { throw CAMError.noGeometry }
-        let cCols = Int(ceil(area.width / cellSize)) + 1
-        let cRows = Int(ceil(area.height / cellSize)) + 1
+        guard !area.isEmpty, area.width.isFinite, area.height.isFinite else { throw CAMError.noGeometry }
+        let colsD = area.width / cellSize
+        let rowsD = area.height / cellSize
+        guard colsD.isFinite, rowsD.isFinite,
+              colsD < Double(ReliefHeightmap.maxCells), rowsD < Double(ReliefHeightmap.maxCells) else {
+            throw CAMError.invalidParameter("Heightmap resolution too fine for requested area.")
+        }
+        let cCols = SafeInt.clampedCeil(colsD, min: 1, max: ReliefHeightmap.maxCells) + 1
+        let cRows = SafeInt.clampedCeil(rowsD, min: 1, max: ReliefHeightmap.maxCells) + 1
         let (totalCam, ov) = cCols.multipliedReportingOverflow(by: cRows)
         guard !ov, totalCam <= ReliefHeightmap.maxCells else {
             throw CAMError.invalidParameter("Heightmap resolution too fine (\(cCols)x\(cRows) cells)")
         }
 
         let datum = composite.datum
-        // CRITICAL: Initialize accumulator to +Double.infinity (NOT baseDepth = depth(0)) so `.subtract`
-        // dishes deeper than depth(0) write their true floor instead of being blocked by baseDepth!
         var map = ReliefHeightmap(origin: area.min, cellSize: cellSize, columns: cCols, rows: cRows,
                                   baseDepth: datum.baseDepth, initialDepth: Double.infinity)
 
         let grid = composite.grid
         let spec = grid.spec
         let mCols = spec.columns, mRows = spec.rows
-        guard mCols >= 2, mRows >= 2 else { return map }
+        guard mCols >= 2, mRows >= 2 else {
+            for k in map.depths.indices { map.depths[k] = datum.baseDepth }
+            return map
+        }
 
         let camOriginX = area.min.x, camOriginY = area.min.y
         let invCamCS = 1.0 / cellSize
         let halfCam = cellSize * 0.5
 
-        // Overlapping modeling X column quad range.
         let areaMinX = camOriginX - halfCam
         let areaMaxX = camOriginX + Double(cCols - 1) * cellSize + halfCam
-        let rawMi0 = Int(floor((areaMinX - spec.origin.x) / spec.cellSize)) - 1
-        let rawMi1 = Int(ceil((areaMaxX - spec.origin.x) / spec.cellSize)) + 1
-        let mi0 = max(0, rawMi0)
-        let mi1 = min(mCols - 2, rawMi1)
+        let fMi0 = (areaMinX - spec.origin.x) / spec.cellSize - 1
+        let fMi1 = (areaMaxX - spec.origin.x) / spec.cellSize + 1
+        let mi0 = SafeInt.clampedFloor(fMi0, min: 0, max: mCols - 2)
+        let mi1 = SafeInt.clampedCeil(fMi1, min: 0, max: mCols - 2)
 
-        if mi0 <= mi1 {
-            // Precompute modeling X coordinates for the overlapping columns.
+        if fMi1 >= 0 && fMi0 <= Double(mCols - 2) && mi0 <= mi1 {
             var mxCoords = [Double](repeating: 0, count: mCols)
             for mi in mi0...(mi1 + 1) { mxCoords[mi] = spec.surfaceX(at: mi) }
 
@@ -256,10 +260,11 @@ public enum ReliefCompositor {
 
                             let bandMinY = camOriginY + Double(cjStart) * cellSize - halfCam
                             let bandMaxY = camOriginY + Double(cjEnd) * cellSize + halfCam
-                            let rawMj0 = Int(floor((bandMinY - spec.origin.y) / spec.cellSize)) - 1
-                            let rawMj1 = Int(ceil((bandMaxY - spec.origin.y) / spec.cellSize)) + 1
-                            let mj0 = max(0, rawMj0)
-                            let mj1 = min(mRows - 2, rawMj1)
+                            let fMj0 = (bandMinY - spec.origin.y) / spec.cellSize - 1
+                            let fMj1 = (bandMaxY - spec.origin.y) / spec.cellSize + 1
+                            guard fMj1 >= 0 && fMj0 <= Double(mRows - 2) else { return }
+                            let mj0 = SafeInt.clampedFloor(fMj0, min: 0, max: mRows - 2)
+                            let mj1 = SafeInt.clampedCeil(fMj1, min: 0, max: mRows - 2)
                             guard mj0 <= mj1 else { return }
 
                             @inline(__always)

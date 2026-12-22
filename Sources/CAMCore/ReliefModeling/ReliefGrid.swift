@@ -1,6 +1,27 @@
 import CADCore
 import Foundation
 
+/// Clamped `Double -> Int` conversions that never trap on out-of-range or non-finite values.
+enum SafeInt {
+    @inline(__always)
+    static func clampedFloor(_ value: Double, min lo: Int, max hi: Int) -> Int {
+        guard value.isFinite else { return value.isNaN ? lo : (value > 0 ? hi : lo) }
+        let f = floor(value)
+        if f <= Double(lo) { return lo }
+        if f >= Double(hi) { return hi }
+        return Int(f)
+    }
+
+    @inline(__always)
+    static func clampedCeil(_ value: Double, min lo: Int, max hi: Int) -> Int {
+        guard value.isFinite else { return value.isNaN ? lo : (value > 0 ? hi : lo) }
+        let c = ceil(value)
+        if c <= Double(lo) { return lo }
+        if c >= Double(hi) { return hi }
+        return Int(c)
+    }
+}
+
 /// Canonical modeling grid specification over the primary sheet's material bounds.
 public struct ReliefGridSpec: Hashable, Sendable {
     public static let maxDimension = 16_384
@@ -36,27 +57,28 @@ public struct ReliefGridSpec: Hashable, Sendable {
 
     public init(bounds: Rect2, resolution: ReliefModelingResolution) throws {
         guard bounds.width > 1e-9, bounds.height > 1e-9,
-              bounds.width.isFinite, bounds.height.isFinite else {
-            throw CAMError.invalidParameter("Primary sheet material bounds must be positive and finite.")
+              bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width <= ReliefModel.maxMagnitude, bounds.height <= ReliefModel.maxMagnitude,
+              abs(bounds.min.x) <= ReliefModel.maxMagnitude, abs(bounds.min.y) <= ReliefModel.maxMagnitude,
+              abs(bounds.max.x) <= ReliefModel.maxMagnitude, abs(bounds.max.y) <= ReliefModel.maxMagnitude else {
+            throw CAMError.invalidParameter("Primary sheet material bounds must be positive, finite, and within ±\(ReliefModel.maxMagnitude).")
         }
         let target = Double(resolution.targetCells)
         let area = bounds.width * bounds.height
-        var cs = max(1e-6, (area / target).squareRoot())
-        var cols = max(2, Int(ceil(bounds.width / cs)))
-        var rows = max(2, Int(ceil(bounds.height / cs)))
-
-        // Enforce per-axis and total cell caps cleanly.
-        if cols > Self.maxDimension || rows > Self.maxDimension {
-            let scaleX = Double(cols) / Double(Self.maxDimension)
-            let scaleY = Double(rows) / Double(Self.maxDimension)
-            cs *= max(scaleX, scaleY)
-            cols = max(2, min(Self.maxDimension, Int(ceil(bounds.width / cs))))
-            rows = max(2, min(Self.maxDimension, Int(ceil(bounds.height / cs))))
+        guard area.isFinite, area > 0 else {
+            throw CAMError.invalidParameter("Primary sheet material area is out of range.")
         }
+        var cs = max(1e-6, (area / target).squareRoot())
+        // Ensure neither axis ratio exceeds `maxDimension` before converting to Int (avoids Double->Int trap on extreme aspect ratios).
+        let minCSForAxis = max(bounds.width, bounds.height) / Double(Self.maxDimension)
+        if cs < minCSForAxis { cs = minCSForAxis }
+        var cols = max(2, SafeInt.clampedCeil(bounds.width / cs, min: 2, max: Self.maxDimension))
+        var rows = max(2, SafeInt.clampedCeil(bounds.height / cs, min: 2, max: Self.maxDimension))
+
         while cols * rows > Self.maxCells {
             cs *= 1.05
-            cols = max(2, min(Self.maxDimension, Int(ceil(bounds.width / cs))))
-            rows = max(2, min(Self.maxDimension, Int(ceil(bounds.height / cs))))
+            cols = max(2, SafeInt.clampedCeil(bounds.width / cs, min: 2, max: Self.maxDimension))
+            rows = max(2, SafeInt.clampedCeil(bounds.height / cs, min: 2, max: Self.maxDimension))
         }
         try self.init(bounds: bounds, cellSize: cs, columns: cols, rows: rows)
     }
@@ -158,11 +180,14 @@ public struct ReliefGrid: Sendable {
     public func sampleBilinear(x: Double, y: Double) -> (height: Double, valid: Bool) {
         let fx = (x - spec.origin.x) / spec.cellSize
         let fy = (y - spec.origin.y) / spec.cellSize
+        let cols = spec.columns, rows = spec.rows
+        guard fx.isFinite, fy.isFinite, fx > -2, fx < Double(cols + 1), fy > -2, fy < Double(rows + 1) else {
+            return (0, false)
+        }
         let i0 = Int(floor(fx))
         let j0 = Int(floor(fy))
         let tx = fx - Double(i0)
         let ty = fy - Double(j0)
-        let cols = spec.columns, rows = spec.rows
 
         var wSum = 0.0
         var hSum = 0.0
@@ -187,15 +212,11 @@ public struct ReliefGrid: Sendable {
 public struct ReliefDatum: Hashable, Sendable {
     public var gapAboveModel: Double
     public var refMax: Double
-    public var refMin: Double
-    public var naturalSpan: Double
     public var span: Double
     public var scaleZ: Double
     /// Depth of unmasked plane (`z = 0`).
     public var baseDepth: Double
-    /// Shallowest depth across the relief (`gapAboveModel` when `refMax == hMax`).
-    public var minDepth: Double
-    /// Deepest depth across the relief.
+    /// Deepest depth across the relief (including the z = 0 anchor plane).
     public var maxDepth: Double
 
     public init(hMin: Double, hMax: Double, zPlacement: ReliefZPlacement) {
@@ -203,17 +224,12 @@ public struct ReliefDatum: Hashable, Sendable {
         let rMax = max(hMax, 0)
         let rMin = min(hMin, 0)
         self.refMax = rMax
-        self.refMin = rMin
         let nat = rMax - rMin
-        self.naturalSpan = nat
         let sp = zPlacement.targetThickness ?? nat
         self.span = sp
         let sz = nat > 1e-9 ? (sp / nat) : 1.0
         self.scaleZ = sz
         self.baseDepth = zPlacement.gapAboveModel + rMax * sz
-        self.minDepth = zPlacement.gapAboveModel + (rMax - hMax) * sz
-        // Include the z = 0 anchor plane (rMin = min(hMin, 0)) so raised slabs with hMin > 0
-        // report their true bottom-plane depth `depth(0) = gap + span` for preflight & STL export.
         self.maxDepth = zPlacement.gapAboveModel + (rMax - rMin) * sz
     }
 
@@ -225,20 +241,13 @@ public struct ReliefDatum: Hashable, Sendable {
 
 /// Non-fatal preview diagnostic surfaced by the Modeling inspector (strict CAM throws instead).
 public struct ReliefDiagnostic: Hashable, Sendable {
-    public enum Severity: String, Codable, Hashable, Sendable {
-        case warning
-        case error
-    }
-
     public var componentID: UUID
     public var componentName: String
-    public var severity: Severity
     public var message: String
 
-    public init(componentID: UUID, componentName: String, severity: Severity = .error, message: String) {
+    public init(componentID: UUID, componentName: String, message: String) {
         self.componentID = componentID
         self.componentName = componentName
-        self.severity = severity
         self.message = message
     }
 }

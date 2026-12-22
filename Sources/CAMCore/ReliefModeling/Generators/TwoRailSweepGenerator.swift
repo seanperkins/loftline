@@ -1,7 +1,7 @@
 import CADCore
 import Foundation
 
-/// Bounded streaming two-rail sweep relief generator with post-cap spacing verification.
+/// Bounded streaming two-rail sweep relief generator with exact span width and post-cap spacing verification.
 enum TwoRailSweepGenerator {
     static let maxNU = 16_384
     static let maxNV = 4_096
@@ -72,26 +72,50 @@ enum TwoRailSweepGenerator {
         }
         stations.sort { $0.u < $1.u }
 
-        // Estimate max cross-span width across sample points along the rails.
-        let probeSteps = 64
-        var maxCrossWidth = 0.0
-        for s in 0...probeSteps {
-            let u = Double(s) / Double(probeSteps)
-            let d = railA.point(atFraction: u).distance(to: railB.point(atFraction: u))
-            if d > maxCrossWidth { maxCrossWidth = d }
-        }
         let maxRailLength = max(railA.totalLength, railB.totalLength)
         let cs = spec.cellSize
 
-        var nu = min(maxNU, max(2, Int(ceil(maxRailLength / (0.75 * cs)))))
-        var nv = min(maxNV, max(2, Int(ceil(max(maxCrossWidth, cs) / (0.75 * cs)))))
-        if nu * nv > maxQuads {
-            let scale = (Double(maxQuads) / Double(nu * nv)).squareRoot()
-            nu = max(2, Int(floor(Double(nu) * scale)))
-            nv = max(2, Int(floor(Double(nv) * scale)))
+        var nu = SafeInt.clampedCeil(maxRailLength / (0.75 * cs), min: 2, max: maxNU)
+
+        // Measure true maximum cross-span width across every generated U row and rail vertex fraction
+        // so narrow spikes along long rails are never missed by coarse probing.
+        func measureMaxCrossWidth(forNU countU: Int) -> Double {
+            var maxW = 0.0
+            let inv = 1.0 / Double(countU)
+            for k in 0...countU {
+                let u = Double(k) * inv
+                let d = railA.point(atFraction: u).distance(to: railB.point(atFraction: u))
+                if d > maxW { maxW = d }
+            }
+            if railA.totalLength > 1e-12 {
+                let invA = 1.0 / railA.totalLength
+                for c in railA.cumulative {
+                    let u = c * invA
+                    let d = railA.point(atFraction: u).distance(to: railB.point(atFraction: u))
+                    if d > maxW { maxW = d }
+                }
+            }
+            if railB.totalLength > 1e-12 {
+                let invB = 1.0 / railB.totalLength
+                for c in railB.cumulative {
+                    let u = c * invB
+                    let d = railA.point(atFraction: u).distance(to: railB.point(atFraction: u))
+                    if d > maxW { maxW = d }
+                }
+            }
+            return maxW
         }
 
-        // Post-cap spacing check (runs AFTER both per-axis and product caps!).
+        var maxCrossWidth = measureMaxCrossWidth(forNU: nu)
+        var nv = SafeInt.clampedCeil(max(maxCrossWidth, cs) / (0.75 * cs), min: 2, max: maxNV)
+        if nu * nv > maxQuads {
+            let scale = (Double(maxQuads) / Double(nu * nv)).squareRoot()
+            nu = max(2, SafeInt.clampedFloor(Double(nu) * scale, min: 2, max: maxNU))
+            nv = max(2, SafeInt.clampedFloor(Double(nv) * scale, min: 2, max: maxNV))
+            maxCrossWidth = measureMaxCrossWidth(forNU: nu)
+        }
+
+        // Post-cap spacing check across the actual generated U and V steps.
         let stepU = maxRailLength / Double(nu)
         let stepV = maxCrossWidth / Double(nv)
         if stepU > 2.0 * cs || stepV > 2.0 * cs {
@@ -100,7 +124,6 @@ enum TwoRailSweepGenerator {
                 componentID: componentID, componentName: componentName,
                 strictForCAM: strictForCAM, diagnostics: &diagnostics
             )
-            if strictForCAM { return (grid, diagnostics) }
         }
 
         @inline(__always)
@@ -133,14 +156,6 @@ enum TwoRailSweepGenerator {
             return (last.eval(v: v), last.naturalWidth)
         }
 
-        @inline(__always)
-        func railSample(_ rail: ReliefGeneratorSupport.SampledRail, u: Double) -> Vec2 {
-            if !source.sweepBetweenSpans || rail.spanFractions.count < 2 {
-                return rail.point(atFraction: u)
-            }
-            return rail.point(atFraction: u)
-        }
-
         let cols = spec.columns, rows = spec.rows
         let ox = spec.origin.x, oy = spec.origin.y
         let invCS = 1.0 / cs
@@ -149,8 +164,8 @@ enum TwoRailSweepGenerator {
         var currRow = [Vec3](repeating: .zero, count: nv + 1)
 
         func fillRow(_ row: inout [Vec3], u: Double) {
-            let pA = railSample(railA, u: u)
-            let pB = railSample(railB, u: u)
+            let pA = railA.point(atFraction: u)
+            let pB = railB.point(atFraction: u)
             let width = pA.distance(to: pB)
             let invNV = 1.0 / Double(nv)
             for j in 0...nv {
@@ -194,7 +209,6 @@ enum TwoRailSweepGenerator {
         }
         if Task.isCancelled { throw CancellationError() }
 
-        // Optional center fill for nested closed rails.
         if source.fillCenter && railA.isClosed && railB.isClosed {
             let areaA = abs(PathGeometry.area(railA.points))
             let areaB = abs(PathGeometry.area(railB.points))

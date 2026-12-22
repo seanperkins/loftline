@@ -291,4 +291,100 @@ import Testing
         let flatMM = try #require(flatGrid.minMaxMaskedHeight())
         #expect(abs(flatMM.min - 0.3) < 1e-5 && abs(flatMM.max - 0.3) < 1e-5)
     }
+
+    @Test func extremeVectorCoordinatesFailClosedWithoutTrapping() throws {
+        var doc = makeDoc(width: 10, height: 10)
+        let huge = Shape(name: "Huge", layerID: doc.defaultLayerID,
+                         paths: [ShapeFactory.rectangle(Rect2(x: 1e20, y: 1e20, width: 10, height: 10))])
+        doc.add(huge)
+        let spec = try ReliefGridSpec(bounds: doc.job.materialBounds, cellSize: 0.05, columns: 200, rows: 200)
+        #expect(throws: CAMError.self) {
+            _ = try ShapeReliefGenerator.generate(
+                source: ShapeRelief(shapeIDs: [huge.id], profile: .flat),
+                componentID: UUID(), componentName: "Huge", document: doc, spec: spec, strictForCAM: true
+            )
+        }
+    }
+
+    @Test func bottomSideVectorOnTwoSidedPrimarySheetRejectedInCAM() throws {
+        var job = JobSetup(width: 10, height: 10, thickness: 1.0)
+        job.twoSided = TwoSidedSetup(flip: .leftRight, bottomZZero: .spoilboard)
+        var doc = Document(name: "TwoSide", units: .inch, job: job)
+        var botLayer = Layer(name: "Bottom"); botLayer.side = .bottom; botLayer.sheetID = MaterialSheet.primaryID
+        doc.layers.append(botLayer)
+        let botCircle = Shape(name: "Bot", layerID: botLayer.id,
+                              paths: [ShapeFactory.circle(center: Vec2(5, 5), radius: 1.5)])
+        doc.add(botCircle)
+        let spec = try ReliefGridSpec(bounds: doc.job.materialBounds, cellSize: 0.05, columns: 200, rows: 200)
+
+        #expect(throws: CAMError.self) {
+            _ = try ShapeReliefGenerator.generate(
+                source: ShapeRelief(shapeIDs: [botCircle.id], profile: .curved(angleDegrees: 45)),
+                componentID: UUID(), componentName: "BotDome", document: doc, spec: spec, strictForCAM: true
+            )
+        }
+        let (_, diags) = try ShapeReliefGenerator.generate(
+            source: ShapeRelief(shapeIDs: [botCircle.id], profile: .curved(angleDegrees: 45)),
+            componentID: UUID(), componentName: "BotDome", document: doc, spec: spec, strictForCAM: false
+        )
+        #expect(!diags.isEmpty)
+    }
+
+    @Test func extrudeEnforcesTotalQuadBudgetIncludingMitersAndRoundFans() throws {
+        var doc = makeDoc(width: 10, height: 10)
+        // 4,000-segment zig-zag drive rail with wide cross-section (~6" wide at 0.005" cellSize -> ~2,400 samples across)
+        // would produce ~24M quads (>16M cap) if quad budget only checked base nu * nv before corner station emission!
+        var segs: [PathSegment] = []
+        for k in 1...4_000 {
+            let x = 1.0 + Double(k) * 0.002
+            let y = (k % 2 == 0) ? 5.0 : 5.004
+            segs.append(.line(to: Vec2(x, y)))
+        }
+        let zig = Shape(name: "Zig", layerID: doc.defaultLayerID, paths: [Path(start: Vec2(1, 5), segments: segs)])
+        let wide = Shape(name: "Wide", layerID: doc.defaultLayerID,
+                         paths: [Path(start: Vec2(0, 0), segments: [.line(to: Vec2(3.0, 0.5)), .line(to: Vec2(6.0, 0))])])
+        doc.add(zig); doc.add(wide)
+        let spec = try ReliefGridSpec(bounds: doc.job.materialBounds, cellSize: 0.005, columns: 2000, rows: 2000)
+        #expect(throws: CAMError.self) {
+            _ = try ExtrudeReliefGenerator.generate(
+                source: ExtrudeRelief(driveRailID: zig.id, crossSectionID: wide.id, stretchToWidth: 6.0, miterCorners: false),
+                componentID: UUID(), componentName: "TooManyQuads", document: doc, spec: spec, strictForCAM: true
+            )
+        }
+    }
+
+    @Test func twoRailSweepMeasuresExactCrossWidthAtNarrowSpikeBetweenCoarseSamples() throws {
+        var doc = makeDoc(width: 8, height: 2)
+        // Narrow local spike in rail separation at x = 1.03 (between coarse 1/64 samples of a 6.36" rail):
+        // At x = 1.03, railA dips to y = 0.96 and railB rises to y = 1.05 -> gap = 0.09" vs baseline 0.01".
+        let railA = Shape(name: "SpikeA", layerID: doc.defaultLayerID,
+                          paths: [Path(start: Vec2(1.0, 1.0), segments: [
+                            .line(to: Vec2(1.03, 0.96)),
+                            .line(to: Vec2(1.06, 1.0)),
+                            .line(to: Vec2(7.36, 1.0)),
+                          ])])
+        let railB = Shape(name: "SpikeB", layerID: doc.defaultLayerID,
+                          paths: [Path(start: Vec2(1.0, 1.01), segments: [
+                            .line(to: Vec2(1.03, 1.05)),
+                            .line(to: Vec2(1.06, 1.01)),
+                            .line(to: Vec2(7.36, 1.01)),
+                          ])])
+        let ridge = Shape(name: "Ridge", layerID: doc.defaultLayerID,
+                          paths: [Path(start: Vec2(0, 0), segments: [.line(to: Vec2(0.5, 0.25)), .line(to: Vec2(1.0, 0))])])
+        doc.add(railA); doc.add(railB); doc.add(ridge)
+
+        let spec = try ReliefGridSpec(bounds: doc.job.materialBounds, cellSize: 0.005, columns: 1600, rows: 400)
+        let (grid, diags) = try TwoRailSweepGenerator.generate(
+            source: TwoRailSweepRelief(railAID: railA.id, railBID: railB.id,
+                                       crossSections: [.init(shapeID: ridge.id)],
+                                       scaleHeightWithWidth: false),
+            componentID: UUID(), componentName: "Spike", document: doc, spec: spec, strictForCAM: true
+        )
+        #expect(diags.isEmpty)
+        // Center of the spike at (1.03, 1.005) -> cell (206, 201) must be rasterized near peak height 0.25 without holes!
+        let iSpike = Int(((1.03 - spec.origin.x) / spec.cellSize).rounded())
+        let jSpike = Int(((1.005 - spec.origin.y) / spec.cellSize).rounded())
+        #expect(grid.isMasked(at: iSpike, jSpike))
+        #expect(Double(grid.height(at: iSpike, jSpike)) > 0.2)
+    }
 }
