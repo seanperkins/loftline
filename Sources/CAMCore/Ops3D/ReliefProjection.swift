@@ -14,10 +14,26 @@ import Foundation
 public enum ReliefProjection {
     public static func project(_ toolpaths: [Toolpath], ontoModel id: UUID, in context: CAMContext,
                                resolution: Double? = nil) throws -> [Toolpath] {
+        let res = resolution ?? (context.units == .inch ? 0.01 : 0.25)
+        if id == ReliefModel.compositeSentinelID {
+            guard let reliefModel = context.document.reliefModel, reliefModel.hasComponents else {
+                throw CAMError.missingModel(id)
+            }
+            let composite = try ReliefCompositor.evaluate(model: reliefModel, document: context.document,
+                                                          cache: nil, strictForCAM: true)
+            return try toolpaths.map { tp in
+                try project(tp, label: "Composite Relief", context: context, resolution: res) { area, cell in
+                    try ReliefCompositor.heightmap(from: composite, over: area, cellSize: cell)
+                }
+            }
+        }
         guard let model = context.document.model(id: id) else { throw CAMError.missingModel(id) }
         guard model.mesh.triangleCount > 0 else { throw CAMError.noGeometry }
-        let res = resolution ?? (context.units == .inch ? 0.01 : 0.25)
-        return try toolpaths.map { try project($0, model: model, context: context, resolution: res) }
+        return try toolpaths.map { tp in
+            try project(tp, label: model.name, context: context, resolution: res) { area, cell in
+                try ReliefHeightmap.rasterize(model, over: area, cellSize: cell)
+            }
+        }
     }
 
     private enum Step {
@@ -26,7 +42,8 @@ public enum ReliefProjection {
         case dwell(Double)
     }
 
-    static func project(_ tp: Toolpath, model: PlacedModel, context: CAMContext, resolution: Double) throws -> Toolpath {
+    static func project(_ tp: Toolpath, label: String, context: CAMContext, resolution: Double,
+                        makeMap: (_ area: Rect2, _ cell: Double) throws -> ReliefHeightmap) throws -> Toolpath {
         let coords = context.coords
         let tol = context.tolerance
         // 1. Material-frame steps with arcs linearised.
@@ -62,7 +79,7 @@ public enum ReliefProjection {
         guard !bounds.isEmpty else { return tp }
         let area = bounds.insetBy(-(tp.tool.radius + 2 * resolution))
         let cell = Relief3DOperation.cellSize(requested: resolution, area: area)
-        let map = try ReliefHeightmap.rasterize(model, over: area, cellSize: cell)
+        let map = try makeMap(area, cell)
         let cutter = DropCutter(map: map, cutter: CutterProfile(tool: tp.tool))
         let step = max(min(cell, 0.5 * max(tp.tool.radius, cell)), 1e-6)
 
@@ -111,7 +128,7 @@ public enum ReliefProjection {
         flush()
         var out = tp
         out.moves = moves
-        out.metadata["projected"] = model.name
+        out.metadata["projected"] = label
         return out
     }
 

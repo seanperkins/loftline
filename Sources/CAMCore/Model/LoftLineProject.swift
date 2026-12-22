@@ -4,7 +4,7 @@ import Foundation
 /// A native `.loftline` file: the design plus its toolpath operations (JSON).
 public struct LoftLineProject: Codable, Hashable, Sendable {
     public static let fileExtension = "loftline"
-    public static let currentFormatVersion = 3
+    public static let currentFormatVersion = 4
 
     public var formatVersion: Int
     public var document: Document

@@ -1,9 +1,18 @@
 import CADCore
 import Foundation
 
+/// What a 3D relief operation machines: either the document's composite `ReliefModel`
+/// or a standalone imported `PlacedModel`.
+public enum ReliefTarget: Codable, Hashable, Sendable {
+    case compositeRelief
+    case model(UUID)
+}
+
 public struct Relief3DParameters: Codable, Hashable, Sendable {
-    /// `Document.models` entry to machine.
+    /// `Document.models` entry to machine, or `ReliefModel.compositeSentinelID` when targeting `.compositeRelief`.
     public var modelID: UUID
+    /// Explicit target selector (format v4+). When `nil`, inferred from `modelID`.
+    public var target: ReliefTarget?
     /// Heightmap cell size (document units).
     public var resolution: Double
     public var roughing: RoughingSettings
@@ -16,10 +25,63 @@ public struct Relief3DParameters: Codable, Hashable, Sendable {
     /// Two-sided machining (which side this operation cuts); nil = single-sided.
     public var twoSided: TwoSidedSettings?
 
-    public init(modelID: UUID, resolution: Double = 0.01, roughing: RoughingSettings = RoughingSettings(),
+    public var effectiveTarget: ReliefTarget {
+        target ?? (modelID == ReliefModel.compositeSentinelID ? .compositeRelief : .model(modelID))
+    }
+
+    public init(modelID: UUID, target: ReliefTarget? = nil, resolution: Double = 0.01,
+                roughing: RoughingSettings = RoughingSettings(),
                 finishing: FinishingSettings = FinishingSettings(), boundaryShapeIDs: [UUID] = []) {
-        self.modelID = modelID; self.resolution = resolution; self.roughing = roughing
+        if target == .compositeRelief {
+            self.modelID = ReliefModel.compositeSentinelID
+            self.target = .compositeRelief
+        } else {
+            self.modelID = modelID
+            self.target = target ?? (modelID == ReliefModel.compositeSentinelID ? .compositeRelief : nil)
+        }
+        self.resolution = resolution; self.roughing = roughing
         self.finishing = finishing; self.boundaryShapeIDs = boundaryShapeIDs
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case modelID, target, resolution, roughing, finishing, boundaryShapeIDs, additionalModelIDs, twoSided
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        var decodedModelID = try c.decode(UUID.self, forKey: .modelID)
+        var decodedTarget = try c.decodeIfPresent(ReliefTarget.self, forKey: .target)
+        if decodedTarget == .compositeRelief {
+            decodedModelID = ReliefModel.compositeSentinelID
+        } else if decodedTarget == nil && decodedModelID == ReliefModel.compositeSentinelID {
+            decodedTarget = .compositeRelief
+        } else if case .model(let targetID) = decodedTarget, targetID != decodedModelID {
+            throw DecodingError.dataCorruptedError(
+                forKey: .target, in: c,
+                debugDescription: "Relief3DParameters target model ID (\(targetID)) does not match modelID (\(decodedModelID))."
+            )
+        }
+        self.modelID = decodedModelID
+        self.target = decodedTarget
+        self.resolution = try c.decode(Double.self, forKey: .resolution)
+        self.roughing = try c.decode(RoughingSettings.self, forKey: .roughing)
+        self.finishing = try c.decode(FinishingSettings.self, forKey: .finishing)
+        self.boundaryShapeIDs = try c.decode([UUID].self, forKey: .boundaryShapeIDs)
+        self.additionalModelIDs = try c.decodeIfPresent([UUID].self, forKey: .additionalModelIDs)
+        self.twoSided = try c.decodeIfPresent(TwoSidedSettings.self, forKey: .twoSided)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        let encodedModelID = target == .compositeRelief ? ReliefModel.compositeSentinelID : modelID
+        try c.encode(encodedModelID, forKey: .modelID)
+        try c.encodeIfPresent(target, forKey: .target)
+        try c.encode(resolution, forKey: .resolution)
+        try c.encode(roughing, forKey: .roughing)
+        try c.encode(finishing, forKey: .finishing)
+        try c.encode(boundaryShapeIDs, forKey: .boundaryShapeIDs)
+        try c.encodeIfPresent(additionalModelIDs, forKey: .additionalModelIDs)
+        try c.encodeIfPresent(twoSided, forKey: .twoSided)
     }
 
     /// Primary model first, then the combined ones (duplicates removed).
