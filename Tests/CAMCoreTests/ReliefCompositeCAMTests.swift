@@ -299,18 +299,57 @@ import Testing
             }
         }
 
-        // .merge pairing a bottom-side standalone .relief3D (empty shapeIDs) with a composite relief child fails closed
+        // .merge pairing a valid bottom-side standalone .relief3D (empty shapeIDs) with a valid composite relief child
+        // must fail specifically with the top-side error via BOTH AnyOperation.merge AND direct MergeOperation.generate!
         do {
+            var twoSidedDoc = Document(name: "TwoSideMerge", units: .inch,
+                                       job: JobSetup(width: 4, height: 4, thickness: 1.25))
+            twoSidedDoc.job.twoSided = TwoSidedSetup(flip: .leftRight, bottomZZero: .spoilboard)
+            let compRect = Shape(name: "Rect", layerID: twoSidedDoc.defaultLayerID,
+                                 paths: [ShapeFactory.rectangle(Rect2(x: 1, y: 1, width: 2, height: 2))])
+            twoSidedDoc.add(compRect)
+            twoSidedDoc.reliefModel = ReliefModel(levels: [ReliefLevel(name: "L1", components: [
+                ReliefComponent(name: "Flat", source: .shape(ShapeRelief(shapeIDs: [compRect.id], profile: .flat)), baseHeight: 0.2)
+            ])])
+            // Real 3D block model with valid reliefSplit so the bottom-side op succeeds on its own
+            let slab = Mesh3D(
+                vertices: [Vec3(1, 1, 0), Vec3(3, 1, 0), Vec3(3, 3, 0), Vec3(1, 3, 0),
+                           Vec3(1, 1, 1.1), Vec3(3, 1, 1.1), Vec3(3, 3, 1.1), Vec3(1, 3, 1.1)],
+                indices: [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7]
+            )
+            var standalone = PlacedModel(name: "Slab", mesh: slab, depth: 1.1, zTop: 0.1)
+            standalone.reliefSplit = ReliefSplit(flip: .leftRight, splitDepth: 0.6, web: 0.04)
+            twoSidedDoc.models = [standalone]
+
             var compParams = Relief3DParameters(modelID: ReliefModel.compositeSentinelID, target: .compositeRelief, resolution: 0.05)
             compParams.roughing.isEnabled = false
+            compParams.finishing.stepover = 0.1
             let compChild = AnyOperation.relief3D(Relief3DOperation(setup: OperationSetup(name: "CompChild", toolID: ball.id), params: compParams))
-            var botStandaloneParams = Relief3DParameters(modelID: UUID())
-            botStandaloneParams.twoSided = TwoSidedSettings(side: .bottom)
-            let botStandalone = AnyOperation.relief3D(Relief3DOperation(setup: OperationSetup(name: "Bot3D", toolID: ball.id), params: botStandaloneParams))
-            var botMixed = try #require(MergeOperation.merging([compChild, botStandalone], name: "Bot3DMerge"))
+
+            var botParams = Relief3DParameters(modelID: standalone.id, resolution: 0.05)
+            botParams.roughing.isEnabled = false
+            botParams.finishing.stepover = 0.1
+            botParams.twoSided = TwoSidedSettings(side: .bottom)
+            let botChild = AnyOperation.relief3D(Relief3DOperation(setup: OperationSetup(name: "Bot3D", toolID: ball.id), params: botParams))
+
+            let ctx = CAMContext(document: twoSidedDoc, tools: lib)
+            // Prove BOTH children succeed independently first!
+            #expect((try compChild.generate(in: ctx)).count == 1)
+            #expect((try botChild.generate(in: ctx)).count == 1)
+
+            var botMixed = try #require(MergeOperation.merging([compChild, botChild], name: "Bot3DMerge"))
             botMixed.setup.shapeIDs = []
-            #expect(throws: CAMError.self) {
-                _ = try AnyOperation.merge(botMixed).generate(in: CAMContext(document: doc, tools: lib))
+
+            for call in [
+                { try AnyOperation.merge(botMixed).generate(in: ctx) },
+                { try botMixed.generate(in: ctx) },
+            ] {
+                do {
+                    _ = try call()
+                    Issue.record("expected top-side composite rejection")
+                } catch CAMError.invalidParameter(let msg) {
+                    #expect(msg.contains("top side"), "Expected top-side error, got: \(msg)")
+                }
             }
         }
 

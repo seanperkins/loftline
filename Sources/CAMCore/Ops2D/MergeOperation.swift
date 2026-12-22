@@ -16,6 +16,7 @@ public struct MergeOperation: ToolpathOperation {
 
     public func generate(in context: CAMContext) throws -> [Toolpath] {
         guard !params.children.isEmpty else { throw CAMError.invalidParameter("Nothing to merge") }
+        try AnyOperation.merge(self).validateCompositeScoping(in: context.document)
         var pieces: [Toolpath] = []
         for child in params.children {
             do {

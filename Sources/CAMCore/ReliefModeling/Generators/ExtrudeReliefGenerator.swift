@@ -62,13 +62,17 @@ enum ExtrudeReliefGenerator {
         let pts = sampled.points
         let segCount = pts.count - 1
 
-        // Early check: if even maxNV cannot keep cross-section spacing within 2 * cs, fail immediately.
-        if width / Double(maxNV) > 2.0 * cs {
+        func failBudget() throws {
             try ReliefGeneratorSupport.failOrDiagnose(
                 "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
                 componentID: componentID, componentName: componentName,
                 strictForCAM: strictForCAM, diagnostics: &diagnostics
             )
+        }
+
+        // Early check: if even maxNV cannot keep cross-section spacing within 2 * cs, fail immediately.
+        if width / Double(maxNV) > 2.0 * cs {
+            try failBudget()
             return (grid, diagnostics)
         }
 
@@ -81,7 +85,7 @@ enum ExtrudeReliefGenerator {
 
         // Strict upper bound on station steps: any step count above `maxQuads / minValidNV` guarantees
         // either >maxQuads quads or cross-section spacing > 2 * cs, so stop before allocating.
-        let minValidNV = max(2, SafeInt.clampedFloor(width / (2.0 * cs), min: 2, max: maxNV))
+        let minValidNV = SafeInt.clampedFloor(width / (2.0 * cs), min: 2, max: maxNV)
         let maxAllowedSteps = maxQuads / minValidNV
 
         var segNormals: [Vec2] = []
@@ -112,7 +116,6 @@ enum ExtrudeReliefGenerator {
 
         var stations: [(pos: Vec2, leftVec: Vec2)] = []
         var stepCount = 0
-        var firstNormal: Vec2?
         let targetStepU = max(sampled.totalLength / Double(nuTarget), 1e-6)
 
         func appendRoundFan(at corner: Vec2, from prevN: Vec2, to nextN: Vec2) throws -> Bool {
@@ -126,11 +129,7 @@ enum ExtrudeReliefGenerator {
             let arcSteps = SafeInt.clampedCeil((abs(diff) * halfW) / (0.75 * cs), min: 1, max: maxNU)
             let fanSteps = max(angleSteps, arcSteps)
             if stepCount + fanSteps > maxAllowedSteps {
-                try ReliefGeneratorSupport.failOrDiagnose(
-                    "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
-                    componentID: componentID, componentName: componentName,
-                    strictForCAM: strictForCAM, diagnostics: &diagnostics
-                )
+                try failBudget()
                 return false
             }
             for f in 1...fanSteps {
@@ -147,7 +146,6 @@ enum ExtrudeReliefGenerator {
             let segLen = p0.distance(to: p1)
             guard segLen > 1e-12 else { continue }
             let nCurr = segNormals[i]
-            if firstNormal == nil { firstNormal = nCurr }
             let nStart: Vec2
             if i == 0 {
                 nStart = (sampled.isClosed && source.miterCorners)
@@ -179,11 +177,7 @@ enum ExtrudeReliefGenerator {
                 }
             }
             if stepCount + sub > maxAllowedSteps {
-                try ReliefGeneratorSupport.failOrDiagnose(
-                    "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
-                    componentID: componentID, componentName: componentName,
-                    strictForCAM: strictForCAM, diagnostics: &diagnostics
-                )
+                try failBudget()
                 return (grid, diagnostics)
             }
             for s in 1...sub {
@@ -194,8 +188,8 @@ enum ExtrudeReliefGenerator {
         }
 
         // For closed round-corner rails, close the seam fan between the last segment and the first.
-        if sampled.isClosed, !source.miterCorners, let firstN = firstNormal, let last = stations.last {
-            if !(try appendRoundFan(at: last.pos, from: last.leftVec, to: firstN)) {
+        if sampled.isClosed, !source.miterCorners, let first = stations.first, let last = stations.last {
+            if !(try appendRoundFan(at: last.pos, from: last.leftVec, to: first.leftVec)) {
                 return (grid, diagnostics)
             }
         }
@@ -211,22 +205,9 @@ enum ExtrudeReliefGenerator {
         let maxCrossWidth = width * maxOffsetScale
         var nv = SafeInt.clampedCeil(max(maxCrossWidth, cs) / (0.75 * cs), min: 2, max: maxNV)
 
-        // Enforce the 16M quad budget on ACTUAL generated stations (including per-segment steps and fans).
+        // Enforce the 16M quad budget on ACTUAL generated stations (stepCount <= maxQuads / 2).
         let actualSteps = stations.count - 1
-        let (actualQuads, ovQ) = actualSteps.multipliedReportingOverflow(by: nv)
-        if ovQ || actualQuads > maxQuads {
-            let maxNVForSteps = maxQuads / max(1, actualSteps)
-            if maxNVForSteps >= 2 {
-                nv = min(nv, maxNVForSteps)
-            } else {
-                try ReliefGeneratorSupport.failOrDiagnose(
-                    "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
-                    componentID: componentID, componentName: componentName,
-                    strictForCAM: strictForCAM, diagnostics: &diagnostics
-                )
-                return (grid, diagnostics)
-            }
-        }
+        nv = min(nv, maxQuads / actualSteps)
 
         // Verify actual post-cap worst-case U spacing (both outer swept edges bound centerline) and V spacing.
         var maxActualStepU = 0.0
@@ -239,11 +220,7 @@ enum ExtrudeReliefGenerator {
         }
         let actualStepV = maxCrossWidth / Double(nv)
         if maxActualStepU > 2.0 * cs || actualStepV > 2.0 * cs {
-            try ReliefGeneratorSupport.failOrDiagnose(
-                "Extrude rail exceeds sampling budget for accurate relief; simplify or split the rail.",
-                componentID: componentID, componentName: componentName,
-                strictForCAM: strictForCAM, diagnostics: &diagnostics
-            )
+            try failBudget()
         }
 
         var profileZ = [Double](repeating: 0, count: nv + 1)

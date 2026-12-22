@@ -109,7 +109,7 @@ public enum AnyOperation: Codable, Hashable, Identifiable, Sendable {
         return setup.projectOntoModelID == ReliefModel.compositeSentinelID
     }
 
-    private func validateCompositeScoping(in document: Document) throws {
+    func validateCompositeScoping(in document: Document) throws {
         let nodes = allOperationNodes
         guard nodes.contains(where: \.targetsCompositeRelief) else { return }
         guard document.currentSheetID == MaterialSheet.primaryID else {
