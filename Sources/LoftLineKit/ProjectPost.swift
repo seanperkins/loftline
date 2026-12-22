@@ -333,7 +333,7 @@ extension ProjectPost {
         let kinds: [(plural: String, items: [(id: UUID, name: String)])] = [
             ("layers", doc.layers.map { ($0.id, $0.name) }),
             ("shapes", doc.shapes.map { ($0.id, $0.name) }),
-            ("3D models and relief items", all3DItems),
+            ("models", all3DItems),
             ("keep-out zones", (doc.keepOutZones ?? []).map { ($0.id, $0.name) }),
             // The current sheet (in `job`) and the parked ones: `job(ofSheet:)` takes the first match, which decides the
             // thickness and Z zero an operation on that sheet posts with.

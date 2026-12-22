@@ -26,7 +26,7 @@ extension LoftLineDocument {
         do {
             try draft.validate()
         } catch {
-            alert = AlertMessage(title: "Invalid 3D Relief", message: ToolpathCalculator.describe(error))
+            report(AlertMessage(title: "Invalid 3D Relief", message: ToolpathCalculator.describe(error)))
             return
         }
         guard draft != document.reliefModel else { return }
@@ -56,7 +56,7 @@ extension LoftLineDocument {
         do {
             try mutation(&copy)
         } catch {
-            alert = AlertMessage(title: actionName, message: ToolpathCalculator.describe(error))
+            report(AlertMessage(title: actionName, message: ToolpathCalculator.describe(error)))
             return
         }
         liveReliefEdit = nil
@@ -75,7 +75,7 @@ extension LoftLineDocument {
         do {
             mesh = try ReliefCompositor.exportMesh(for: relief, document: document)
         } catch {
-            alert = AlertMessage(title: "Export 3D Model (STL)", message: ToolpathCalculator.describe(error))
+            report(AlertMessage(title: "Export 3D Model (STL)", message: ToolpathCalculator.describe(error)))
             return
         }
         let stlData = STLExporter.binarySTL(from: mesh, units: document.units)
@@ -87,7 +87,7 @@ extension LoftLineDocument {
         do {
             try stlData.write(to: url, options: .atomic)
         } catch {
-            alert = AlertMessage(title: "Export 3D Model (STL)", message: error.localizedDescription)
+            report(AlertMessage(title: "Export 3D Model (STL)", message: error.localizedDescription))
         }
     }
 
@@ -108,7 +108,7 @@ extension LoftLineDocument {
             default: mesh = try STLImporter().importMesh(from: data, targetUnits: document.units)
             }
             guard let b = mesh.bounds else {
-                alert = AlertMessage(title: "Import 3D Model", message: "The selected mesh contains no triangles.")
+                report(AlertMessage(title: "Import 3D Model", message: "The selected mesh contains no triangles."))
                 return
             }
             let job = document.job(ofSheet: MaterialSheet.primaryID) ?? document.job
@@ -128,7 +128,7 @@ extension LoftLineDocument {
                 self.selectedReliefComponentID = comp.id
             }
         } catch {
-            alert = AlertMessage(title: "Import 3D Model", message: error.localizedDescription)
+            report(AlertMessage(title: "Import 3D Model", message: error.localizedDescription))
         }
     }
 }
