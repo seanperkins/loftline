@@ -59,6 +59,30 @@ public enum ToolpathCalculator {
             return ToolpathResult(toolpaths: [], error: e.message, operation: op, designRevision: designRevision,
                                   estimatedSeconds: 0)
         }
+        // Composite 3D relief modeling belongs strictly to the top side of the primary sheet.
+        let targetsComposite: Bool = {
+            if case .relief3D(let r) = op, case .compositeRelief = r.params.effectiveTarget { return true }
+            return op.setup.projectOntoModelID == ReliefModel.compositeSentinelID
+        }()
+        if targetsComposite {
+            let opSheet = project.sheetID(of: op)
+            if opSheet != MaterialSheet.primaryID {
+                return ToolpathResult(
+                    toolpaths: [],
+                    error: "Composite 3D relief toolpaths and projections are only supported on the primary material sheet.",
+                    operation: op, designRevision: designRevision, estimatedSeconds: 0
+                )
+            }
+            var sheetDoc = project.document
+            if let primaryJob = project.document.job(ofSheet: MaterialSheet.primaryID) { sheetDoc.job = primaryJob }
+            if project.side(of: op, in: sheetDoc) == .bottom {
+                return ToolpathResult(
+                    toolpaths: [],
+                    error: "Composite 3D relief toolpaths and projections are only supported on the top side.",
+                    operation: op, designRevision: designRevision, estimatedSeconds: 0
+                )
+            }
+        }
         // Extra nesting sheets parked beside the material are not machined.
         let onMaterial = NestSheets.activeDocument(document)
         var context = CAMContext(document: onMaterial, tools: project.mergedTools(with: library))

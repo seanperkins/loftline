@@ -7,9 +7,11 @@ public enum LinkToolKind: Equatable, Sendable {
 
     static let table: [String: LinkToolKind] = [
         "set_job": .edit, "add_shapes": .edit, "edit_shapes": .edit, "import_file": .edit, "edit_layers": .edit,
+        "create_relief_shape": .edit, "create_two_rail_sweep": .edit, "create_relief_extrude": .edit,
+        "manage_relief_level": .edit, "update_relief_component": .edit, "bake_relief": .edit,
         "add_toolpath": .edit, "update_toolpath": .edit, "delete_toolpath": .edit,
         "calculate": .calculate,
-        "describe_project": .read, "list_library": .read, "check": .read, "preview": .read, "help": .read,
+        "describe_project": .read, "relief_summary": .read, "list_library": .read, "check": .read, "preview": .read, "help": .read,
         "post_gcode": .writeFiles, "job_sheet": .writeFiles,
         "save_project": .save,
         "new_project": .never, "open_project": .never, "undo": .never,

@@ -212,7 +212,9 @@ public struct ReliefDatum: Hashable, Sendable {
         self.scaleZ = sz
         self.baseDepth = zPlacement.gapAboveModel + rMax * sz
         self.minDepth = zPlacement.gapAboveModel + (rMax - hMax) * sz
-        self.maxDepth = zPlacement.gapAboveModel + (rMax - hMin) * sz
+        // Include the z = 0 anchor plane (rMin = min(hMin, 0)) so raised slabs with hMin > 0
+        // report their true bottom-plane depth `depth(0) = gap + span` for preflight & STL export.
+        self.maxDepth = zPlacement.gapAboveModel + (rMax - rMin) * sz
     }
 
     @inline(__always)

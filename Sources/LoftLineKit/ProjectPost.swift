@@ -321,10 +321,19 @@ extension ProjectPost {
     /// twice. (Operations are repaired instead; see `givingRepeatedIDsNewOnes`.)
     public static func rejectDuplicateIDs(in project: LoftLineProject) throws {
         let doc = project.document
+        let reliefItems: [(id: UUID, name: String)] = (doc.reliefModel?.levels ?? []).flatMap { level in
+            [(level.id, level.name)] + level.components.map { ($0.id, $0.name) }
+        }
+        let all3DItems = doc.models.map { ($0.id, $0.name) } + reliefItems
+        for item in all3DItems where item.id == ReliefModel.compositeSentinelID {
+            throw LoftLineIOError.malformed(
+                "Item \"\(item.name)\" uses the reserved composite relief sentinel ID \(ReliefModel.compositeSentinelID.uuidString)."
+            )
+        }
         let kinds: [(plural: String, items: [(id: UUID, name: String)])] = [
             ("layers", doc.layers.map { ($0.id, $0.name) }),
             ("shapes", doc.shapes.map { ($0.id, $0.name) }),
-            ("models", doc.models.map { ($0.id, $0.name) }),
+            ("3D models and relief items", all3DItems),
             ("keep-out zones", (doc.keepOutZones ?? []).map { ($0.id, $0.name) }),
             // The current sheet (in `job`) and the parked ones: `job(ofSheet:)` takes the first match, which decides the
             // thickness and Z zero an operation on that sheet posts with.

@@ -192,16 +192,27 @@ public enum PreflightChecks {
 
     // MARK: Models
 
-    /// A placed 3D model whose lowest point is below the material bottom: the 3D toolpaths that
-    /// follow it would cut through the stock into the spoilboard.
+    /// A placed 3D model or composite relief whose lowest point is below the material bottom:
+    /// the 3D toolpaths that follow it would cut through the stock into the spoilboard.
     public static func modelsDeeperThanStock(_ doc: Document) -> [GCodeIssue] {
         let tol = doc.units == .inch ? 0.0005 : 0.01
         let u = doc.units.abbreviation
-        return doc.models.filter { $0.depth > doc.job.thickness + tol }.map { m in
+        var out = doc.models.filter { $0.depth > doc.job.thickness + tol }.map { m in
             GCodeIssue(severity: .warning, message:
                 "3D model \"\(m.name)\" reaches \(RulerTicks.label(m.depth)) \(u) below the material top, but the material is "
                 + "\(RulerTicks.label(doc.job.thickness)) \(u) thick: its toolpaths cut through the bottom. "
                 + "Use thicker material, or give the model less height in Place 3D Model….")
         }
+        if let relief = doc.reliefModel, relief.hasComponents {
+            let primaryThickness = doc.job(ofSheet: MaterialSheet.primaryID)?.thickness ?? doc.job.thickness
+            if let result = try? ReliefCompositor.evaluate(model: relief, document: doc, cache: nil, strictForCAM: false),
+               result.hasMaskedCells, result.datum.maxDepth > primaryThickness + tol {
+                out.append(GCodeIssue(severity: .warning, message:
+                    "Composite 3D relief reaches \(RulerTicks.label(result.datum.maxDepth)) \(u) below the material top, "
+                    + "but the primary sheet is \(RulerTicks.label(primaryThickness)) \(u) thick: its toolpaths cut through the bottom. "
+                    + "Use thicker material, or adjust Z Placement in the Modeling tab."))
+            }
+        }
+        return out
     }
 }

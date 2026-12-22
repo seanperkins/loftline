@@ -233,6 +233,7 @@ extension Document {
         // User variables are plain numbers (a count or a ratio as often as a length) and keep their value.
         d.shapes = shapes.map { $0.transformed(.scale(f, f)) }
         d.models = models.map { $0.scaled(by: f) }
+        d.reliefModel = reliefModel?.scaled(by: f)
         d.keepOutZones = keepOutZones?.map { z in
             var s = z
             s.outline = z.outline.map { $0 * f }; s.height *= f
@@ -273,5 +274,113 @@ extension ReliefSplit {
         s.splitDepth = splitDepth.map { $0 * f }
         s.web *= f
         return s
+    }
+}
+
+extension ReliefZPlacement {
+    public func scaled(by f: Double) -> ReliefZPlacement {
+        var z = self
+        z.gapAboveModel *= f
+        z.targetThickness = targetThickness.map { $0 * f }
+        return z
+    }
+}
+
+extension ReliefTransform {
+    public func scaled(by f: Double) -> ReliefTransform {
+        var t = self
+        t.offset = offset * f
+        return t
+    }
+}
+
+extension ShapeRelief {
+    public func scaled(by f: Double) -> ShapeRelief {
+        var s = self
+        switch heightLimit {
+        case .none: break
+        case .limit(let h): s.heightLimit = .limit(h * f)
+        case .scaleExact(let h): s.heightLimit = .scaleExact(h * f)
+        }
+        return s
+    }
+}
+
+extension ExtrudeRelief {
+    public func scaled(by f: Double) -> ExtrudeRelief {
+        var e = self
+        e.stretchToWidth = stretchToWidth.map { $0 * f }
+        return e
+    }
+}
+
+extension DepthMapRelief {
+    public func scaled(by f: Double) -> DepthMapRelief {
+        var d = self
+        d.rect = Rect2(min: rect.min * f, max: rect.max * f)
+        d.zHeight *= f
+        return d
+    }
+}
+
+extension MeshRelief {
+    public func scaled(by f: Double) -> MeshRelief {
+        var m = self
+        m.mesh.vertices = mesh.vertices.map { $0 * f }
+        m.baseRect = Rect2(min: baseRect.min * f, max: baseRect.max * f)
+        m.baseHeightZ *= f
+        return m
+    }
+}
+
+extension BakedRelief {
+    public func scaled(by f: Double) -> BakedRelief {
+        var b = self
+        b.bounds = Rect2(min: bounds.min * f, max: bounds.max * f)
+        b.minHeight *= f
+        b.maxHeight *= f
+        return b
+    }
+}
+
+extension ReliefSource {
+    public func scaled(by f: Double) -> ReliefSource {
+        switch self {
+        case .shape(let s): return .shape(s.scaled(by: f))
+        case .twoRailSweep(let s): return .twoRailSweep(s)
+        case .extrude(let e): return .extrude(e.scaled(by: f))
+        case .depthMap(let d): return .depthMap(d.scaled(by: f))
+        case .mesh(let m): return .mesh(m.scaled(by: f))
+        case .baked(let b): return .baked(b.scaled(by: f))
+        }
+    }
+}
+
+extension ReliefComponent {
+    public func scaled(by f: Double) -> ReliefComponent {
+        var c = self
+        c.source = source.scaled(by: f)
+        c.transform = transform.scaled(by: f)
+        c.shapeHeight = shapeHeight.map { $0 * f }
+        c.baseHeight *= f
+        // Tilt/fade anchors are normalized [0,1] and angles/percent/smoothStrength are dimensionless.
+        return c
+    }
+}
+
+extension ReliefLevel {
+    public func scaled(by f: Double) -> ReliefLevel {
+        var l = self
+        l.components = components.map { $0.scaled(by: f) }
+        return l
+    }
+}
+
+extension ReliefModel {
+    public func scaled(by f: Double) -> ReliefModel {
+        var m = self
+        m.levels = levels.map { $0.scaled(by: f) }
+        m.zPlacement = zPlacement.scaled(by: f)
+        return m
     }
 }

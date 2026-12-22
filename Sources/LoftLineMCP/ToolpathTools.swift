@@ -154,7 +154,20 @@ enum ToolpathTools {
         if let toolID, library.tool(id: toolID) == nil { throw ToolError("No tool has the id \(toolID); see list_library.") }
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(op)) as? [String: Any] ?? [:]
         guard let key = json.keys.first, var inner = (json[key] as? [String: Any])?["_0"] as? [String: Any] else { return op }
-        if let patch { inner = JSONPatch.merge(patch, into: inner) }
+        if let patch {
+            inner = JSONPatch.merge(patch, into: inner)
+            // When retargeting a composite 3D relief op via `params.modelID` without sending `params.target`,
+            // clear the old `target` so `Relief3DParameters.init(from:)` doesn't overwrite `modelID` back to the sentinel.
+            if case .relief3D = op,
+               let patchParams = patch["params"] as? [String: Any],
+               let patchedModelID = patchParams["modelID"] as? String,
+               patchParams["target"] == nil,
+               patchedModelID.lowercased() != ReliefModel.compositeSentinelID.uuidString.lowercased(),
+               var mergedParams = inner["params"] as? [String: Any] {
+                mergedParams.removeValue(forKey: "target")
+                inner["params"] = mergedParams
+            }
+        }
         var setup = inner["setup"] as? [String: Any] ?? [:]
         setup["id"] = op.id.uuidString
         if let toolID { setup["toolID"] = toolID.uuidString }
