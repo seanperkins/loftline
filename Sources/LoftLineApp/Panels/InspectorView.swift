@@ -20,6 +20,8 @@ struct InspectorView: View {
                         NodeInspector(document: document)
                     } else if document.activeTool != .select {
                         DrawingOptionsView(document: document)
+                    } else if document.sidebarTab == .modeling, let compID = document.selectedReliefComponentID {
+                        ReliefComponentInspector(document: document, componentID: compID).id(compID)
                     } else if document.sidebarTab == .toolpaths, let op = document.operation(document.selectedOperationID) {
                         OperationEditor(document: document, original: op).id(op.id)
                     } else if !document.selection.isEmpty {

@@ -40,6 +40,8 @@ struct LoftLineCommands: Commands {
                 .disabled(document == nil)
             Button("Export Vectors…") { runExportVectorsPanel() }
                 .disabled(document == nil)
+            Button("Export 3D Model (STL)…") { document?.exportCompositeSTL() }
+                .disabled(!(document?.document.reliefModel?.hasComponents ?? false))
             Button("Export G-code…") { document?.sheet = .exportGCode(.all) }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(document?.project.operations.isEmpty ?? true)
@@ -63,6 +65,11 @@ struct LoftLineCommands: Commands {
             Button("Show 2D Design") { document?.centerMode = .design2D }.keyboardShortcut("1", modifiers: [.command, .option])
             Button("Show 2D and 3D Side by Side") { document?.centerMode = .split }.keyboardShortcut("2", modifiers: [.command, .option])
             Button("Show 3D Preview") { document?.centerMode = .preview3D }.keyboardShortcut("3", modifiers: [.command, .option])
+            Toggle("Show 3D Relief in 2D", isOn: Binding(
+                get: { document?.showReliefUnderlay ?? true },
+                set: { document?.showReliefUnderlay = $0 }
+            ))
+            .disabled(document == nil)
             Divider()
         }
         CommandMenu("Design") {

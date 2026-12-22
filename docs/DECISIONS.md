@@ -1408,4 +1408,28 @@
   dirty vertex rectangle (plus 1-vertex normal halo), preserves static triangle indices, and `StockScene` caches its `SCNGeometryElement`
   and material across frames.
 
+## Aspire-style 3D relief modeling (2026-12-22, Spec 1)
+
+- **Clean `Document.models` vs `Document.reliefModel` separation.** Standalone imported 3D meshes (`Document.models`) stay untouched for
+  backward-compatible legacy `Relief3DOperation(modelID:)` and two-sided mesh machining. The new Modeling Component Tree lives strictly in
+  `Document.reliefModel` on `MaterialSheet.primaryID`, referenced via `ReliefModel.compositeSentinelID` (defined in `CADCore` to avoid a
+  module cycle) and `Relief3DParameters.target == .compositeRelief`. File format bumps `3 -> 4` and `ToolpathTemplate` bumps `2 -> 3`.
+- **Canonical global surface `C_full` with `+Double.infinity` CAM accumulator.** The composite relief is always evaluated globally across
+  `primaryJob.materialBounds` at `ReliefModel.resolution` (`<= 8M` cells), applying all 4 combine modes (`add`, `subtract`, `mergeHigh`,
+  `mergeLow`) and modifiers globally so cropped toolpath windows never shift peaks, modifiers, or Z datum. Transferring `C_full` into CAM's
+  `ReliefHeightmap` streams row-bands of triangulated quads through `TriangleRasterizer` into a `+Double.infinity`-initialized depth array
+  (backfilling untouched cells with `baseDepth = depth(0)` afterward) so `.subtract`-only dishes reach their true floor while preserving the
+  zero-gouge invariant even for sub-CAM-cell raised ribs.
+- **Exact BVH-certified continuous EDT.** `ShapeReliefGenerator` runs 8-SSED nearest-segment-ID propagation followed by parallel segment-BVH
+  certification pruned by `dUpper`, eliminating scalar cross-term error on slanted edges and guaranteeing exactness on shallow inward kinks.
+- **Cross-platform canonical 16-bit RG8+A8 PNG & bomb guards.** `DepthMapRelief` and `BakedRelief` store lossless straight-alpha RG8+A8 PNGs
+  in `RasterBlob` (pure-Swift SHA-256 digest in `CADCore`, zero external dependencies). `RasterCodec.validatePNGStructure` rejects IHDR/pixel
+  overflows and `1x1` zlib bombs before pixel decode (raw-DEFLATE streaming check on macOS after stripping the 2-byte zlib header from
+  concatenated `IDAT`, accounting for Adam7 interlace; thread-local live-byte allocation cap in `Sources/CStb/stb.c` off-Mac without editing
+  `Vendor/`). `STLExporter` writes millimeter binary STLs for 1:1 round-trip with `STLImporter`.
+- **Transient `liveReliefEdit` preview seam.** Slider drags in `ReliefComponentInspector` and `CreateShapeSheet` mutate transient
+  `LoftLineDocument.liveReliefEdit` without firing `perform` or undo snapshots at 60 Hz, committing a single undoable step on release and
+  leaving a clean foundation for Spec 2 sculpting brushes alongside the Z-up mask-aware `HeightfieldMesh.update(from: ReliefGrid, dirty:)`.
+
+
 
