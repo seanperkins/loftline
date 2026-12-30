@@ -43,21 +43,34 @@ public enum GCodeParser {
         public var nestedCommentLines: [Int] = []
     }
 
-    /// The physical lines of `text`: LF, CRLF and a bare CR each end one, as a controller reading the stream does.
+    /// The physical lines of `text`: LF, CRLF and a bare CR each end one, as a controller reading the stream does. Scanned by
+    /// Unicode scalar, as every scan here is: a combining mark after a `\r` (or a `)`) must not hide it in one Character.
     public static func lines(_ text: String) -> [Substring] {
-        text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" })
+        let scalars = text.unicodeScalars
+        var out: [Substring] = []
+        var start = scalars.startIndex, i = start
+        while i < scalars.endIndex {
+            let s = scalars[i]
+            guard s == "\n" || s == "\r" else { i = scalars.index(after: i); continue }
+            out.append(Substring(scalars[start..<i]))
+            i = scalars.index(after: i)
+            if s == "\r", i < scalars.endIndex, scalars[i] == "\n" { i = scalars.index(after: i) }
+            start = i
+        }
+        out.append(Substring(scalars[start...]))
+        return out
     }
 
     static func stripComments(_ raw: Substring, comments: Comments) -> (code: String, nested: Bool) {
         let parentheses = comments != .apostrophe
-        let endOfLine: Set<Character> = switch comments {
+        let endOfLine: Set<Unicode.Scalar> = switch comments {
         case .standard: [";"]
         case .apostrophe: ["'"]
         case .any: [";", "'"]
         }
-        var body = ""
+        var body = String.UnicodeScalarView()
         var inParen = false, nested = false
-        for ch in raw {
+        for ch in raw.unicodeScalars {
             if inParen {
                 if ch == ")" { inParen = false } else if ch == "(" { nested = true }
                 continue
@@ -67,7 +80,7 @@ public enum GCodeParser {
             if parentheses, ch == ")" { continue }
             body.append(ch)
         }
-        return (body, nested)
+        return (String(body), nested)
     }
 
     public static func parse(_ text: String, comments: Comments) -> Result {
@@ -92,20 +105,20 @@ public enum GCodeParser {
             if trimmed.isEmpty || trimmed == "%" { continue }
             var words: [GCodeBlock.Word] = []
             // Spaces and tabs mean nothing anywhere in a line (RS274NGC 3.3.1, GRBL `protocol.c`): `M0 1` is M01.
-            let chars = Array(trimmed.uppercased().filter { $0 != " " && $0 != "\t" })
+            let chars = Array(trimmed.uppercased().unicodeScalars.filter { $0 != " " && $0 != "\t" })
             var i = 0
             while i < chars.count {
                 let c = chars[i]
-                guard c.isLetter else {
+                guard ("A"..."Z").contains(c) else {
                     garbage.append((lineNo, String(c))); i += 1; continue
                 }
                 var j = i + 1
                 var num = ""
-                while j < chars.count, chars[j].isNumber || chars[j] == "." || chars[j] == "-" || chars[j] == "+" {
-                    num.append(chars[j]); j += 1
+                while j < chars.count, ("0"..."9").contains(chars[j]) || chars[j] == "." || chars[j] == "-" || chars[j] == "+" {
+                    num.unicodeScalars.append(chars[j]); j += 1
                 }
                 if let v = Double(num) {
-                    words.append(.init(letter: c, value: v))
+                    words.append(.init(letter: Character(c), value: v))
                 } else {
                     garbage.append((lineNo, String(c) + num))
                 }

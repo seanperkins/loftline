@@ -349,6 +349,12 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     ///   controller setting).
     public var postProblem: String? {
         if let lineBreakProblem { return lineBreakProblem }
+        if DialectChecks.isGRBL(self), templateLines.contains(where: { line in
+            line.utf8.contains { $0 >= 0x7F || DialectChecks.grblRealtimeBytes.contains($0) }
+        }) {
+            return "GRBL acts on '?', '~', '!' and bytes from 0x80 up as real-time commands, even in a comment: write template lines "
+                + "in plain ASCII without them."
+        }
         if templateLines.contains(where: { !GCodeParser.parse($0, comments: parserComments).nestedCommentLines.isEmpty }) {
             return "A template line has a \"(\" inside a ( … ) comment: comments do not nest, so the first \")\" ends it and the "
                 + "rest of the line runs as code."

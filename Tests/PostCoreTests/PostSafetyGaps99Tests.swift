@@ -445,7 +445,9 @@ import Testing
     @Test func grblRealtimeCharactersAreRefusedAndKeptOutOfComments() throws {
         for stop in ["M0?1", "M0~1", "M0!1"] {
             let p = try PostProfile.fromJSON(copy(BuiltInPosts.genericGRBLInch) { $0.toolChange = ["M5", stop] }.toJSON())
-            #expect(PostDraftReport.sampleStopProblem(p) != nil, "\(stop)")
+            #expect(p.postProblem != nil, "\(stop)")
+            // Where the character is only unreadable text (Mach4), its line still proves no stop.
+            #expect(PostDraftReport.sampleStopProblem(copy(BuiltInPosts.avidMach4Inch) { $0.toolChange = ["M5", stop] }) != nil, "\(stop)")
             #expect(!PostDraftReport.make(p).canSave, "\(stop)")
             let issues = validate(wrap("M5\n\(stop)\nM3 S18000"), profile: p, units: .inch)
             #expect(issues.contains { $0.severity == .error && $0.message.contains("real-time") && $0.line == 6 }, "\(stop): \(issues)")
@@ -461,5 +463,28 @@ import Testing
         #expect(!grbl.contains { DialectChecks.grblRealtimeCharacters.contains($0) })
         #expect(validate(grbl, profile: BuiltInPosts.genericGRBLInch).filter { $0.severity == .error }.isEmpty)
         #expect(try TemplatePostProcessor(profile: BuiltInPosts.avidMach4Inch).post(job).contains("Done?!~"))
+    }
+
+    /// Scanned by scalar and byte: a combining mark cannot join a `)` or a `!` into one Character and hide it.
+    @Test func combiningMarksAndNonASCIIBytesHideNothing() throws {
+        let stop = "M0(note)\u{0301}1"
+        #expect(GCodeParser.stripComments(Substring(stop), comments: .standard).code.unicodeScalars.contains("1"))
+        #expect(GCodeParser.lines("G0 X1\r\u{0301}G0 X2").count == 2)
+
+        let p = try PostProfile.fromJSON(copy(BuiltInPosts.genericGRBLInch) { $0.toolChange = ["M5", stop] }.toJSON())
+        #expect(PostDraftReport.sampleStopProblem(copy(BuiltInPosts.avidMach4Inch) { $0.toolChange = ["M5", stop] }) != nil)
+        #expect(!PostDraftReport.make(p).canSave)
+        #expect(p.postProblem?.contains("plain ASCII") == true)
+        let issues = validate(wrap("M5\n\(stop)\nM3 S18000"), profile: p, units: .inch)
+        #expect(issues.contains { $0.severity == .error && $0.line == 6 }, "\(issues)")
+
+        for line in ["(Done!\u{FE0F})", "(\u{26A0}\u{FE0F})"] {
+            let q = try PostProfile.fromJSON(copy(BuiltInPosts.genericGRBLInch) { $0.preamble.append(line) }.toJSON())
+            #expect(!PostDraftReport.make(q).canSave, "\(line)")
+            #expect(validate(wrap(line), profile: BuiltInPosts.genericGRBLInch, units: .inch)
+                .contains { $0.severity == .error && $0.line == 5 }, "\(line)")
+        }
+        #expect(validate(wrap("(Done\u{FE0F})"), profile: BuiltInPosts.genericGRBLInch, units: .inch)
+            .contains { $0.message.contains("plain ASCII") })
     }
 }

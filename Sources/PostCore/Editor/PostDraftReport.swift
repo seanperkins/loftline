@@ -157,11 +157,11 @@ public struct PostDraftReport: Sendable {
     static func placeholderProblems(_ line: String, template: Template, label: String,
                                     style: PostProfile.CommentStyle, unsafeOnly: Bool = false) -> [String] {
         var out: [String] = []
-        let chars = Array(line)
+        let chars = Array(line.unicodeScalars)
         var i = 0, inParen = false, semicolon = false
         while i < chars.count {
             let c = chars[i]
-            if c == "\n" || c == "\r" || c == "\r\n" { inParen = false; semicolon = false; i += 1; continue }
+            if c == "\n" || c == "\r" { inParen = false; semicolon = false; i += 1; continue }
             // A `;` (or `'`) starts a comment only outside parentheses, and the first `)` ends one (as the parser reads it).
             if style == .apostrophe {
                 if c == "'" { semicolon = true }
@@ -172,7 +172,7 @@ public struct PostDraftReport: Sendable {
             }
             guard c == "{" else { i += 1; continue }
             var j = i + 1, name = ""
-            while j < chars.count, chars[j].isASCII, chars[j].isUppercase || chars[j] == "_" { name.append(chars[j]); j += 1 }
+            while j < chars.count, ("A"..."Z").contains(chars[j]) || chars[j] == "_" { name.unicodeScalars.append(chars[j]); j += 1 }
             guard j < chars.count, chars[j] == "}", !name.isEmpty else {
                 if !unsafeOnly { out.append("\(label): a \"{\" that is not a placeholder in \"\(line)\".") }
                 i += 1; continue

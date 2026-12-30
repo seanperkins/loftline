@@ -1448,7 +1448,9 @@
   M01, `G90 .1` is G90.1), a `/` after the start of a line is an error (GRBL drops it and joins the words), and a block-delete
   `G90.1`/`G91.1` sets no mode, since the controller may skip it. GRBL's serial interrupt acts on `?`, `~` and `!` and drops them
   before buffering, even inside a comment: a line holding one is an error, GRBL posts write a space for them in comment text, and
-  no line with unreadable text proves a stop.
+  no line with unreadable text proves a stop. Lines, comments and words are scanned by Unicode scalar and the GRBL checks by byte, so
+  a combining mark cannot fold a `)` or `!` into one Swift Character; GRBL lines and templates must be plain ASCII, since it reads
+  bytes from 0x80 up as real-time overrides.
 
 
 
