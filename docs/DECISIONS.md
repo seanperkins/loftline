@@ -1433,10 +1433,18 @@
 
 ## Post engine safety gaps (2026-12-28, #99 items 5, 6, 8)
 
-- **body-comments-and-line-length — body comments can be omitted, and line lengths are checked per controller (#99 item 5).**
-  `PostProfile.bodyComments` is a one-case enum (`.omit`; `nil` emits `Toolpath: …` and `Pause after toolpath: …` as before, like `UnitsCodes` and `LineEnding`, so no file can spell out the default, built-ins recognised by value never drift, and no sample bytes change). Opting into `.omit` stamps schema version 6 (`PostProfile.currentSchemaVersion = 6`), so an older LoftLine refuses such a post instead of silently writing body comments. `PostDraftReport.sampleStopProblem` and `runSample` run `stopProblems` against a copy with `bodyComments = nil` so stop-marker verification keeps working while the post editor preview and validator still check the real comment-free output. In `GCodeValidator.validate(gcode:)`, GRBL-family posts (and custom posts declaring `.grbl`) warn when a line's code exceeds 80 characters after stripping comments with `GCodeParser.stripComments` (GRBL `protocol.c` receive buffer), and Mach4 / LinuxCNC / Buildbotics posts (and `.mach4` posts) warn when any raw line exceeds 256 characters.
-- **optional-stop-validation — `M1` is an error on controllers that do not honour Optional Stop (#99 item 6).** `PostProfile.honoursOptionalStop` already maps `{STOP}` to `M0` on every built-in family except Mach4 and LinuxCNC (covering GRBL, Carbide Motion, MASSO, UCCNC, NcStudio, Othermill, Buildbotics, Centroid, ShopBot, Syntec, Haas, copies, and `.grbl` posts), but a custom template or hand-edited program containing a literal `M1` passed `GCodeValidator` silently. `GCodeValidator.validate(gcode:)` now reports `M1` as an error (`optional-stop-unsupported`) whenever `!profile.honoursOptionalStop`, naming the controller's behaviour (GRBL ignores `M1`, Carbide Motion treats it as Sleep, MASSO/UCCNC/NcStudio document no Optional Stop switch) while keeping all existing stop-state warnings intact.
-- **grbl-arc-safety — GRBL rejects `G90.1` and warns on coarse arc I/J precision (#99 item 8).** GRBL accepts only `G91.1` (incremental I/J) and rejects `G90.1` (`gcode.c:190`), and throws Error 33 on arcs when coordinate precision is below 3 decimals (mm) or 4 decimals (inch). `DialectChecks.issues` and `GCodeValidator.validate(gcode:)` now report `arcOutput == .absoluteIJ` / `G90.1` as an error (`grbl-absolute-arcs`) and warn (`grbl-arc-precision`) when a GRBL-family or `.grbl` post has arcs enabled with coarse decimals (silenced when `arcOutput == .linearize`). Both layers share the exact message strings so `GCodeIssue.merged` deduplicates them at export while preserving line numbers.
+- **body-comments — `PostProfile.bodyComments` is a one-case enum (`.omit`).** nil keeps writing `Toolpath: …` and `Pause after
+  toolpath: …`, so no file can spell out the default and built-ins recognised by value never drift. `.omit` needs schema 6, so an
+  older LoftLine refuses the post rather than writing the comments. The editor's stop checks post a copy with `bodyComments = nil`:
+  they find a stop by its comment marker.
+- **optional-stop — a literal `M1` is an error where `honoursOptionalStop` is false.** Those controllers ignore it (GRBL), sleep
+  (Carbide Motion) or document no switch, so the operator would not get the stop a template asked for.
+- **grbl-firmware — the GRBL checks follow its firmware, not RS274NGC.** `protocol.c` drops comments, spaces and control characters
+  before buffering, and `LINE_BUFFER_SIZE` 80 holds 79 bytes and a terminator: so the line limit counts compact code bytes. GRBL
+  rejects `G90.1` and raises Error 33 on arcs below 3 decimals (mm) or 4 (inch); a literal arc is checked even when the post writes
+  its own arcs as lines. `( … )` comments do not nest (one comment flag, closed by the first `)`), so a nested `(` is an error: with
+  nesting read differently by the validator and the controller, `((note)M1` would hide a live M1. A bare CR ends a line, and the arc
+  centre mode is read from parsed code, never from text that may sit in a comment.
 
 
 

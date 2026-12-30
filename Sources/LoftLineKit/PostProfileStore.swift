@@ -96,7 +96,7 @@ public struct PostProfileStore {
     /// (whether it loads or not) and every built-in id is avoided, case-folded (the volume usually ignores case).
     public func newID(from base: String) -> String {
         var stem = base
-        if let r = stem.range(of: #"-custom-[0-9]+$"#, options: .regularExpression) { stem.removeSubrange(r) }
+        if let r = stem.range(of: #"(-custom-[0-9]+)+$"#, options: .regularExpression) { stem.removeSubrange(r) }
         let taken = Set(jsonFiles().map { $0.deletingPathExtension().lastPathComponent.lowercased() }
                         + BuiltInPosts.all.map { $0.id.lowercased() })
         if stem != base, !taken.contains(base.lowercased()) { return base }
@@ -106,15 +106,18 @@ public struct PostProfileStore {
     }
 
     /// The id an imported post is saved under: its own when that is a plain file name no built-in and no file in the folder has
-    /// (case-folded, loaded or not), else the next free copy of it, or of "imported-post" when it is not a plain name.
+    /// (case-folded, loaded or not), else the next free copy of it (a `-custom-<n>` suffix dropped first, as in `newID`), or of
+    /// "imported-post" when it is not a plain name.
     public func importID(for id: String) -> String {
         let base = Self.isSafeID(id) ? id : "imported-post"
         let taken = Set(jsonFiles().map { $0.deletingPathExtension().lastPathComponent.lowercased() }
                         + BuiltInPosts.all.map { $0.id.lowercased() })
         guard taken.contains(base.lowercased()) else { return base }
+        var stem = base
+        if let r = stem.range(of: #"(-custom-[0-9]+)+$"#, options: .regularExpression) { stem.removeSubrange(r) }
         var n = 1
-        while taken.contains("\(base)-custom-\(n)".lowercased()) { n += 1 }
-        return "\(base)-custom-\(n)"
+        while taken.contains("\(stem)-custom-\(n)".lowercased()) { n += 1 }
+        return "\(stem)-custom-\(n)"
     }
 
     public static let maxImportBytes = 1 << 20

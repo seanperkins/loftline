@@ -158,14 +158,14 @@ public struct PostDraftReport: Sendable {
                                     style: PostProfile.CommentStyle, unsafeOnly: Bool = false) -> [String] {
         var out: [String] = []
         let chars = Array(line)
-        var i = 0, open = 0, semicolon = false
+        var i = 0, inParen = false, semicolon = false
         while i < chars.count {
             let c = chars[i]
-            if c == "\n" || c == "\r" || c == "\r\n" { open = 0; semicolon = false; i += 1; continue }
-            // A `;` (or `'`) starts a comment only outside parentheses (as the parser reads it).
+            if c == "\n" || c == "\r" || c == "\r\n" { inParen = false; semicolon = false; i += 1; continue }
+            // A `;` (or `'`) starts a comment only outside parentheses, and the first `)` ends one (as the parser reads it).
             if style == .apostrophe {
                 if c == "'" { semicolon = true }
-            } else if c == "(" { open += 1 } else if c == ")" { open = max(0, open - 1) } else if c == ";", open == 0 { semicolon = true }
+            } else if c == "(" { inParen = true } else if c == ")" { inParen = false } else if c == ";", !inParen { semicolon = true }
             if c == "}" {
                 if !unsafeOnly { out.append("\(label): a \"}\" that closes no placeholder in \"\(line)\".") }
                 i += 1; continue
@@ -177,7 +177,7 @@ public struct PostDraftReport: Sendable {
                 if !unsafeOnly { out.append("\(label): a \"{\" that is not a placeholder in \"\(line)\".") }
                 i += 1; continue
             }
-            let inComment = open > 0 || semicolon
+            let inComment = inParen || semicolon
             if !(placeholders[template] ?? []).contains(name) {
                 if !unsafeOnly { out.append("\(label) cannot use {\(name)}.") }
             } else if textPlaceholders.contains(name), !inComment {
@@ -205,8 +205,10 @@ public struct PostDraftReport: Sendable {
         let validator = GCodeValidator(profile: post, job: job.job, units: job.units)
         let parsed = GCodeParser.parse(text, comments: post.parserComments)
         let found = validator.validate(toolpaths: job.toolpaths) + validator.validate(gcode: text)
+        let dialect = DialectChecks.issues(toolpaths: job.toolpaths, profile: post)
+            .filter { issue in issue.severity == .error && !found.contains { $0.message == issue.message } }
         let noSpeed = BuiltInPosts.family(of: post.id).map(BuiltInPosts.noSpindleSpeedIDs.contains) ?? false
-        for issue in found where !Self.isAllowedLift(issue, parsed: parsed) && !(noSpeed && Self.isNoSpeed(issue)) {
+        for issue in found + dialect where !Self.isAllowedLift(issue, parsed: parsed) && !(noSpeed && Self.isNoSpeed(issue)) {
             issues.append(issue)
             problems.append(label + "The sample program: \(issue.description)")
         }

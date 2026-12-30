@@ -20,8 +20,9 @@ public enum DialectChecks {
     static let mach4IDs: Set<String> = [BuiltInPosts.avidMach4Inch.id, BuiltInPosts.avidMach4MM.id]
     static let linuxCNCIDs: Set<String> = [BuiltInPosts.linuxCNCInch.id, BuiltInPosts.linuxCNCMM.id,
                                            BuiltInPosts.onefinityBBInch.id, BuiltInPosts.onefinityBBMM.id]
-    /// GRBL serial receive buffer limit (comments stripped before counting per GRBL `protocol.c`, #99 item 5).
-    static let grblMaxCodeLineLength = 80
+    /// GRBL's line buffer, `LINE_BUFFER_SIZE` 80 less its terminator (`protocol.h`), filled after `protocol.c` drops comments,
+    /// spaces and control characters (#99 item 5).
+    static let grblLineBufferBytes = 79
     /// RS274NGC / LinuxCNC / Mach3 / Mach4 raw line buffer limit (#99 item 5).
     static let rs274MaxLineLength = 256
     /// CNC12's documented dwell range, seconds.
@@ -30,19 +31,16 @@ public enum DialectChecks {
     /// Haas's programming workbook's G04 maximum, seconds.
     static let haasMaxDwell = 1000.0
 
-    /// True for the built-in GRBL family (including copies) and any custom post declaring `.grbl`.
     static func isGRBL(_ profile: PostProfile) -> Bool {
         profile.controller == .grbl || BuiltInPosts.family(of: profile.id).map(grblIDs.contains) == true
     }
 
-    /// True for Mach4/LinuxCNC-family posts (including Buildbotics and copies) and any custom post declaring `.mach4`.
     static func isRS274LineLengthFamily(_ profile: PostProfile) -> Bool {
         if profile.controller == .mach4 { return true }
         guard let family = BuiltInPosts.family(of: profile.id) else { return false }
         return mach4IDs.contains(family) || linuxCNCIDs.contains(family)
     }
 
-    /// Warning when a GRBL post's coordinate precision is below GRBL's Error 33 arc threshold (3 decimals mm / 4 inch; #99 item 8).
     static func grblArcPrecisionMessage(for profile: PostProfile, requireArcOutputEnabled: Bool = true) -> String? {
         guard isGRBL(profile) else { return nil }
         if requireArcOutputEnabled, profile.arcOutput == .linearize { return nil }
@@ -55,7 +53,6 @@ public enum DialectChecks {
             + "raise Decimals to \(minDecimals) or switch Arcs to Lines."
     }
 
-    /// Error message when a controller without an Optional Stop switch receives `M1` (#99 item 6).
     static func unsupportedOptionalStopMessage(for profile: PostProfile) -> String {
         if isGRBL(profile) {
             return "GRBL ignores M1 (optional stop) and will not pause the machine: use M0."
@@ -88,7 +85,6 @@ public enum DialectChecks {
             return names.filter { seen.insert($0).inserted }.joined(separator: ", ")
         }
 
-        // GRBL arc safety (#99 item 8): covers the built-in GRBL family, copies, and custom posts declaring `.grbl`.
         if isGRBL(profile) {
             if profile.arcOutput == .absoluteIJ { error(grblAbsoluteArcsMessage) }
             if let message = grblArcPrecisionMessage(for: profile) {

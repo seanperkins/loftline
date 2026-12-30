@@ -104,7 +104,6 @@ import Testing
         #expect(report.program?.contains("Toolpath:") == false)
         #expect(PostDraftReport.sampleStopProblem(good) == nil)
 
-        // Removing the stop must still be caught even though body comments are off.
         let bad = copy(BuiltInPosts.avidMach4Inch) {
             $0.headerComments = false
             $0.bodyComments = .omit
@@ -114,15 +113,12 @@ import Testing
         #expect(PostDraftReport.sampleStopProblem(bad) != nil)
     }
 
-    // MARK: Item 5b — Controller line-length warnings
-
-    @Test func grblWarnsOnlyWhenCodeAfterStrippingCommentsExceeds80Characters() {
-        // 80-char code line is accepted; 81-char code line warns.
-        let line80 = "G1 " + String(repeating: "X1.000 ", count: 11) // 3 + 77 = 80 chars
-        let trimmed80 = line80.trimmingCharacters(in: .whitespaces) // 79 chars
-        let exact80 = trimmed80 + "0" // 80 chars
-        let over81 = exact80 + "0" // 81 chars
-        #expect(exact80.count == 80 && over81.count == 81)
+    /// GRBL buffers at most 79 bytes (`LINE_BUFFER_SIZE` 80 with its terminator) after dropping comments and spaces.
+    @Test func grblWarnsWhenCompactCodeExceeds79Bytes() {
+        let compact80 = "G" + String(repeating: "0", count: 77) + "90"
+        let compact79 = "G" + String(repeating: "0", count: 76) + "90"
+        let spaced = "G90" + String(repeating: " ", count: 80) + "G17"
+        #expect(compact80.utf8.count == 80 && compact79.utf8.count == 79)
 
         var customGRBL = BuiltInPosts.avidMach4MM
         customGRBL.id = "my-grbl"
@@ -133,12 +129,12 @@ import Testing
             let safe = profile.units == .millimeter ? "5" : "0.2"
             let longCommentOnly = "(" + String(repeating: "A", count: 140) + ")"
             let codeWithLongComment = "G0 X1 Y1 (" + String(repeating: "B", count: 120) + ") ; " + String(repeating: "C", count: 90)
-            let ok = validate(wrap("\(longCommentOnly)\n\(codeWithLongComment)\n\(exact80)", unitsCode: unitsCode, safe: safe),
-                              profile: profile, units: profile.units)
-            #expect(!ok.contains { $0.message.contains("80-character") }, "\(profile.id): \(ok)")
+            let ok = validate(wrap([longCommentOnly, codeWithLongComment, compact79, spaced].joined(separator: "\n"),
+                                   unitsCode: unitsCode, safe: safe), profile: profile, units: profile.units)
+            #expect(!ok.contains { $0.message.contains("79-byte") }, "\(profile.id): \(ok)")
 
-            let bad = validate(wrap(over81, unitsCode: unitsCode, safe: safe), profile: profile, units: profile.units)
-            let warning = bad.first { $0.severity == .warning && $0.message.contains("80-character") }
+            let bad = validate(wrap(compact80, unitsCode: unitsCode, safe: safe), profile: profile, units: profile.units)
+            let warning = bad.first { $0.severity == .warning && $0.message.contains("79-byte") }
             #expect(warning != nil, "\(profile.id): \(bad)")
             #expect(warning?.line == 5, "\(profile.id)")
         }
@@ -166,8 +162,6 @@ import Testing
             #expect(warning?.line == 5, "\(profile.id)")
         }
     }
-
-    // MARK: Item 6 — Mandatory M0 vs optional-stop M1 safety
 
     @Test func optionalStopOnMassoUccncNcStudioAndCarbideMotionPostsM0() throws {
         let profiles = [BuiltInPosts.massoG3Inch, BuiltInPosts.massoG3MM, BuiltInPosts.uccncInch, BuiltInPosts.uccncMM,
@@ -210,13 +204,11 @@ import Testing
             #expect(err != nil, "\(profile.id): expected '\(fragment)' in \(issues)")
             #expect(err?.line == 6, "\(profile.id)")
 
-            // Mandatory M0 stays clean.
             let m0Program = wrap("M5\nM0\nM3 S18000", unitsCode: unitsCode, safe: safe)
             let m0Issues = validate(m0Program, profile: profile, units: profile.units)
             #expect(!m0Issues.contains { $0.message.contains("M1") }, "\(profile.id): \(m0Issues)")
         }
 
-        // Mach4 and LinuxCNC honour M1 with their Optional Stop switch, so M1 stays clean there.
         for profile in [BuiltInPosts.avidMach4Inch, BuiltInPosts.linuxCNCInch] {
             let issues = validate(wrap("M5\nM1\nM3 S18000"), profile: profile, units: .inch)
             #expect(issues.isEmpty, "\(profile.id): \(issues)")
@@ -233,8 +225,6 @@ import Testing
         }
     }
 
-    // MARK: Item 8 — GRBL arc safety (G90.1 rejection & I/J precision)
-
     @Test func grblRejectsAbsoluteArcsAndG90Point1() {
         var declared = BuiltInPosts.avidMach4MM
         declared.id = "shop-grbl"
@@ -245,23 +235,19 @@ import Testing
         let absInch = copy(BuiltInPosts.genericGRBLInch) { $0.arcOutput = .absoluteIJ }
 
         for profile in [absMM, absInch, declared] {
-            // Caught by DialectChecks directly.
             let dialect = DialectChecks.issues(toolpaths: [cut("A")], profile: profile)
             #expect(dialect.contains { $0.severity == .error && $0.message == DialectChecks.grblAbsoluteArcsMessage }, "\(profile.id)")
 
-            // Caught in PostDraftReport (blocks Save in the editor).
             let report = PostDraftReport.make(profile)
             #expect(!report.canSave, "\(profile.id)")
             #expect(report.issues.contains { $0.severity == .error && $0.message == DialectChecks.grblAbsoluteArcsMessage }, "\(profile.id)")
         }
 
-        // A literal G90.1 in G-code is caught even on an incremental GRBL post.
         let gcode = wrap("G90.1\nG0 X10 Y10", unitsCode: "G21", safe: "5")
         let issues = validate(gcode, profile: BuiltInPosts.genericGRBLMM, units: .millimeter)
         let err = issues.first { $0.severity == .error && $0.message == DialectChecks.grblAbsoluteArcsMessage }
         #expect(err != nil && err?.line == 5, "\(issues)")
 
-        // Non-GRBL posts still allow G90.1 / absoluteIJ.
         var mach4Abs = BuiltInPosts.avidMach4Inch
         mach4Abs.arcOutput = .absoluteIJ
         #expect(DialectChecks.issues(toolpaths: [cut("A")], profile: mach4Abs).isEmpty)
@@ -281,7 +267,6 @@ import Testing
             #expect(dialect.contains { $0.severity == .warning && $0.message.hasPrefix(DialectChecks.grblArcPrecisionWarningPrefix) },
                     "\(profile.id): \(dialect)")
 
-            // Validator catches arcs in G-code too, once per program, with the exact same message so export merges cleanly.
             let unitsCode = profile.units == .millimeter ? "G21" : "G20"
             let safe = profile.units == .millimeter ? "5" : "0.2"
             let depth = profile.units == .millimeter ? "-2" : "-0.1"
@@ -295,7 +280,6 @@ import Testing
             #expect(precisionWarnings[0].message == dialect.first { $0.message.hasPrefix(DialectChecks.grblArcPrecisionWarningPrefix) }?.message)
         }
 
-        // Linearized arcs on a coarse GRBL post do not emit G2/G3, so no Error 33 warning.
         let linearMM = copy(BuiltInPosts.genericGRBLMM) { $0.decimals = 2; $0.arcOutput = .linearize }
         let linearInch = copy(BuiltInPosts.genericGRBLInch) { $0.decimals = 3; $0.arcOutput = .linearize }
         for profile in [linearMM, linearInch] {
@@ -303,7 +287,6 @@ import Testing
             #expect(!dialect.contains { $0.message.hasPrefix(DialectChecks.grblArcPrecisionWarningPrefix) }, "\(profile.id)")
         }
 
-        // Built-in GRBL posts (3 decimals mm, 4 decimals inch) stay quiet.
         for profile in [BuiltInPosts.genericGRBLMM, BuiltInPosts.genericGRBLInch] {
             let dialect = DialectChecks.issues(toolpaths: [cut("A")], profile: profile)
             #expect(!dialect.contains { $0.message.hasPrefix(DialectChecks.grblArcPrecisionWarningPrefix) }, "\(profile.id)")
@@ -317,5 +300,110 @@ import Testing
             let dialectErrors = DialectChecks.issues(toolpaths: [cut("A")], profile: p).filter { $0.severity == .error }
             #expect(dialectErrors.isEmpty, "\(p.id): \(dialectErrors)")
         }
+    }
+
+    /// Comments do not nest: the first `)` ends one, so code after it runs, and a nested `(` is refused.
+    @Test func nestedParenthesesNeverHideCode() {
+        let parsed = GCodeParser.parse("((note)M1\n(a(b)G0 X1\n(plain) G0 X2", comments: .standard)
+        #expect(parsed.blocks.map(\.line) == [1, 2, 3])
+        #expect(parsed.blocks[0].has("M", 1) && parsed.blocks[1].value("X") == 1)
+        #expect(parsed.nestedCommentLines == [1, 2])
+
+        let issues = validate(wrap("((note)G90.1\n((note)M1", unitsCode: "G21", safe: "5"), profile: BuiltInPosts.genericGRBLMM,
+                              units: .millimeter)
+        #expect(issues.contains { $0.severity == .error && $0.message == DialectChecks.grblAbsoluteArcsMessage && $0.line == 5 })
+        #expect(issues.contains { $0.severity == .error && $0.message.contains("GRBL ignores M1") && $0.line == 6 })
+        #expect(issues.contains { $0.severity == .error && $0.message.contains("comments do not nest") && $0.line == 5 })
+
+        let nested = copy(BuiltInPosts.avidMach4Inch) { $0.preamble.append("((note)M1") }
+        #expect(nested.postProblem?.contains("comments do not nest") == true)
+        let smuggled = copy(BuiltInPosts.avidMach4Inch) { $0.preamble.append("(a(b) {JOB_NAME} ;)") }
+        let report = PostDraftReport.make(smuggled)
+        #expect(!report.canSave)
+        #expect(report.problems.contains { $0.contains("{JOB_NAME} is text and must be inside a comment") }, "\(report.problems)")
+        #expect(report.problems.contains { $0.contains("comments do not nest") }, "\(report.problems)")
+    }
+
+    /// A `G90.1` in a comment does not state the arc centre mode: the builder still writes it, and GRBL is refused once.
+    @Test func commentedG90Point1NeitherSuppressesTheModeNorTheGRBLError() throws {
+        let job = PostJob(name: "Arc", units: .inch, job: PostFixtures.job(), toolpaths: [cut("A")])
+        for preamble in ["(G90.1)", "; G90.1", "G91.1"] {
+            let mach4 = copy(BuiltInPosts.avidMach4Inch) { $0.arcOutput = .absoluteIJ; $0.preamble.append(preamble) }
+            let text = try TemplatePostProcessor(profile: mach4).post(job)
+            #expect(text.split(separator: "\n").contains("G90.1"), "\(preamble)")
+        }
+        let stated = copy(BuiltInPosts.avidMach4Inch) { $0.arcOutput = .absoluteIJ; $0.preamble.append("G90.1") }
+        let text = try TemplatePostProcessor(profile: stated).post(job)
+        #expect(text.split(separator: "\n").filter { $0 == "G90.1" }.count == 1)
+
+        for preamble in ["(G90.1)", "; G90.1", "G90.1"] {
+            let grbl = copy(BuiltInPosts.genericGRBLMM) { $0.arcOutput = .absoluteIJ; $0.preamble.append(preamble) }
+            let report = PostDraftReport.make(grbl)
+            #expect(!report.canSave, "\(preamble)")
+            #expect(report.issues.filter { $0.message == DialectChecks.grblAbsoluteArcsMessage }.count == 1, "\(preamble): \(report.issues)")
+        }
+    }
+
+    @Test func validatorFollowsTheArcCentreModeInForce() {
+        let arc = "G0 X2 Y1\nG1 Z-0.1 F30\nG2 X0 Y1 I1 J1"
+        var mach4Abs = BuiltInPosts.avidMach4Inch
+        mach4Abs.arcOutput = .absoluteIJ
+        let switched = validate(wrap("G91.1\n" + arc), profile: mach4Abs, units: .inch)
+        #expect(switched.contains { $0.severity == .error && $0.message.contains("G91.1 in force") && $0.line == 8 }, "\(switched)")
+
+        let mach4Inc = BuiltInPosts.avidMach4Inch
+        let absolute = validate(wrap("G90.1\nG0 X2 Y1\nG1 Z-0.1 F30\nG2 X0 Y1 I-1 J0"), profile: mach4Inc, units: .inch)
+        #expect(absolute.contains { $0.severity == .error && $0.message.contains("G90.1 in force") }, "\(absolute)")
+
+        let grblAbs = copy(BuiltInPosts.genericGRBLMM) { $0.arcOutput = .absoluteIJ }
+        let mm = "G0 X20 Y10\nG1 Z-2 F300\nG2 X0 Y10 I10 J10"
+        let unstated = validate(wrap(mm, unitsCode: "G21", safe: "5"), profile: grblAbs, units: .millimeter)
+        #expect(unstated.contains { $0.message == DialectChecks.grblAbsoluteArcsMessage && $0.line == 7 }, "\(unstated)")
+        let twice = validate(wrap("G90.1\nG90.1\n" + mm, unitsCode: "G21", safe: "5"), profile: grblAbs, units: .millimeter)
+        #expect(twice.filter { $0.message.hasPrefix(DialectChecks.grblAbsoluteArcsMessage) }.map(\.message)
+            == [DialectChecks.grblAbsoluteArcsMessage], "\(twice)")
+    }
+
+    /// A bare CR ends a line, as it does for the controller, so it cannot hide code behind a `;` comment.
+    @Test func bareCarriageReturnEndsALine() {
+        let program = "G21\nG90\nG0 Z5\nM3 S18000\n; ok\rM1\rG90.1\rG0 Z5\nM5\nM30\n"
+        #expect(GCodeParser.parse(program, comments: .standard).blocks.contains { $0.has("M", 1) && $0.line == 6 })
+        let issues = validate(program, profile: BuiltInPosts.genericGRBLMM, units: .millimeter)
+        #expect(issues.contains { $0.severity == .error && $0.message.contains("GRBL ignores M1") && $0.line == 6 }, "\(issues)")
+        #expect(issues.contains { $0.message == DialectChecks.grblAbsoluteArcsMessage && $0.line == 7 }, "\(issues)")
+        let read = GCodeReader.read("G21\n; x\rG0 X5 Y5\n", units: .millimeter, startZ: 5)
+        #expect(read.moveCount == 1)
+    }
+
+    @Test func tabAfterAnAddressLetterIsStillThatWordAndTemplatesRefuseControlCharacters() {
+        let parsed = GCodeParser.parse("G\t90.1\nM\t1", comments: .standard)
+        #expect(parsed.garbage.isEmpty)
+        #expect(parsed.blocks[0].has("G", 90.1) && parsed.blocks[1].has("M", 1))
+
+        for line in ["G90\tG17", "G90\u{7F}", "G90\u{1B}"] {
+            let p = copy(BuiltInPosts.avidMach4Inch) { $0.preamble.append(line) }
+            #expect(p.lineBreakProblem?.contains("control character") == true, "\(line)")
+            #expect(!PostDraftReport.make(p).canSave, "\(line)")
+        }
+        let broken = copy(BuiltInPosts.avidMach4Inch) { $0.preamble.append("G90\rG17") }
+        #expect(broken.lineBreakProblem?.contains("line break") == true)
+    }
+
+    @Test func chainedCustomSuffixesKeepTheFamily() {
+        let id = BuiltInPosts.genericGRBLMM.id
+        #expect(BuiltInPosts.family(of: id + "-custom-1-custom-1") == id)
+        #expect(BuiltInPosts.family(of: id + "-custom-2-custom-10-custom-3") == id)
+        #expect(BuiltInPosts.family(of: "shop-custom-1-custom-1") == nil)
+        var chained = BuiltInPosts.genericGRBLMM
+        chained.id = id + "-custom-1-custom-1"
+        #expect(!chained.honoursOptionalStop && DialectChecks.isGRBL(chained))
+    }
+
+    /// A literal arc in a template is checked for GRBL's precision even when the post writes its own arcs as lines.
+    @Test func literalArcOnALinearizingCoarseGRBLPostWarns() {
+        let p = copy(BuiltInPosts.genericGRBLInch) { $0.decimals = 3; $0.arcOutput = .linearize }
+        let issues = validate(wrap("G0 X1 Y1\nG1 Z-0.1 F30\nG2 X3 Y1 I1 J0 F100"), profile: p, units: .inch)
+        #expect(issues.contains { $0.severity == .warning && $0.message.hasPrefix(DialectChecks.grblArcPrecisionWarningPrefix) },
+                "\(issues)")
     }
 }

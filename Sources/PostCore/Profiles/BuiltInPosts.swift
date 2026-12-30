@@ -310,7 +310,7 @@ public enum BuiltInPosts {
     /// (Duplicate names a copy `<built-in id>-custom-<n>`, `PostProfileStore.newID`), so a copy keeps its controller's rules.
     public static func family(of id: String) -> String? {
         if profile(id: id) != nil { return id }
-        guard let r = id.range(of: #"-custom-[0-9]+$"#, options: .regularExpression) else { return nil }
+        guard let r = id.range(of: #"(-custom-[0-9]+)+$"#, options: .regularExpression) else { return nil }
         let base = String(id[..<r.lowerBound])
         return profile(id: base) != nil ? base : nil
     }

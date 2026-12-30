@@ -39,10 +39,16 @@ public enum GCodeParser {
         public var garbage: [(line: Int, text: String)]
         /// Lines that start with `/` (block delete): parsed as code, since they run when Block Delete is off.
         public var blockDeleteLines: [Int] = []
+        /// Lines with a `(` inside a comment: comments do not nest (RS274NGC 3.3.4, GRBL `protocol.c`), so `((note)M1` runs M1.
+        public var nestedCommentLines: [Int] = []
     }
 
-    /// Returns `raw` with comments removed according to `comments`. Shared by `parse` and the validator's GRBL line-length check.
-    static func stripComments(_ raw: Substring, comments: Comments) -> String {
+    /// The physical lines of `text`: LF, CRLF and a bare CR each end one, as a controller reading the stream does.
+    public static func lines(_ text: String) -> [Substring] {
+        text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" })
+    }
+
+    static func stripComments(_ raw: Substring, comments: Comments) -> (code: String, nested: Bool) {
         let parentheses = comments != .apostrophe
         let endOfLine: Set<Character> = switch comments {
         case .standard: [";"]
@@ -50,24 +56,30 @@ public enum GCodeParser {
         case .any: [";", "'"]
         }
         var body = ""
-        var depth = 0
+        var inParen = false, nested = false
         for ch in raw {
-            if endOfLine.contains(ch) && depth == 0 { break }
-            if parentheses, ch == "(" { depth += 1; continue }
-            if parentheses, ch == ")" { depth = max(0, depth - 1); continue }
-            if depth == 0 { body.append(ch) }
+            if inParen {
+                if ch == ")" { inParen = false } else if ch == "(" { nested = true }
+                continue
+            }
+            if endOfLine.contains(ch) { break }
+            if parentheses, ch == "(" { inParen = true; continue }
+            if parentheses, ch == ")" { continue }
+            body.append(ch)
         }
-        return body
+        return (body, nested)
     }
 
     public static func parse(_ text: String, comments: Comments) -> Result {
         var blocks: [GCodeBlock] = []
         var garbage: [(Int, String)] = []
         var blockDeleteLines: [Int] = []
+        var nestedCommentLines: [Int] = []
         var lineNo = 0
-        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+        for raw in lines(text) {
             lineNo += 1
-            let body = stripComments(raw, comments: comments)
+            let (body, nested) = stripComments(raw, comments: comments)
+            if nested { nestedCommentLines.append(lineNo) }
             var trimmed = body.trimmingCharacters(in: .whitespaces)
             // A `/` first, or after a line number (`N10 /M5`, which a numbering post writes), is block delete.
             let unnumbered = trimmed.first.map { $0 == "N" || $0 == "n" } == true
@@ -88,7 +100,7 @@ public enum GCodeParser {
                     garbage.append((lineNo, String(c))); i += 1; continue
                 }
                 var j = i + 1
-                while j < chars.count, chars[j] == " " { j += 1 }
+                while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
                 var num = ""
                 while j < chars.count, chars[j].isNumber || chars[j] == "." || chars[j] == "-" || chars[j] == "+" {
                     num.append(chars[j]); j += 1
@@ -102,6 +114,7 @@ public enum GCodeParser {
             }
             if !words.isEmpty { blocks.append(GCodeBlock(line: lineNo, words: words)) }
         }
-        return Result(blocks: blocks, garbage: garbage, blockDeleteLines: blockDeleteLines)
+        return Result(blocks: blocks, garbage: garbage, blockDeleteLines: blockDeleteLines,
+                      nestedCommentLines: nestedCommentLines)
     }
 }

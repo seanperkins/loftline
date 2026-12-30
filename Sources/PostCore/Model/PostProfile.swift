@@ -41,10 +41,7 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
             return String(decoding: out, as: UTF8.self)
         }
     }
-    /// Whether the builder emits body comments (`Toolpath: …`, `Pause after toolpath: …`; #99 item 5). nil emits them (the
-    /// default); `.omit` suppresses them so a post with `headerComments == false` can emit no generated comments at all.
-    /// One case only, like `UnitsCodes` and `LineEnding`, so no file can spell out the default and a built-in recognised by
-    /// value never drifts.
+    /// One case only, like `UnitsCodes` and `LineEnding`: nil emits body comments, so no file can spell out the default.
     public enum BodyComments: String, Codable, Sendable { case omit }
     public enum ArcOutput: String, Codable, Sendable {
         /// G2/G3 with I J relative to the arc start (Mach default, GRBL).
@@ -113,7 +110,6 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     public var unitsCodes: UnitsCodes?
     /// nil = LF.
     public var lineEnding: LineEnding?
-    /// nil = emit body comments (`Toolpath: …`, `Pause after toolpath: …`).
     public var bodyComments: BodyComments?
     /// The highest version of a post's JSON layout this LoftLine reads. A project or file whose copy has a higher version is
     /// refused, never read with fields or placeholders dropped. Raise it when a reader that drops a new field or placeholder
@@ -172,7 +168,6 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     /// The pause template in effect.
     public var pauseLines: [String] { pause ?? Self.defaultPause(for: commentStyle) }
 
-    /// Whether the builder emits body comments (`Toolpath: …`, `Pause after toolpath: …`).
     public var emitsBodyComments: Bool { bodyComments != .omit }
 
     /// Whether the controller can stop at M1 (an Optional Stop switch); where it cannot, an optional stop writes M0 and is
@@ -317,14 +312,24 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         return dwellValues(seconds: seconds).filter { dwell.contains("{\($0.key)}") }.allSatisfy { (Double($0.value) ?? 1) != 0 }
     }
 
-    /// One line per template line: a line break inside one (a post read from JSON never passes the editor) would be counted
-    /// as two lines by the parser and as one by the stop check, and would break the file's line endings. Checked before the
-    /// dwell, so a broken dwell template is refused for its line break.
+    /// One line per template line, printable text only: a line break inside one (a post read from JSON never passes the editor)
+    /// would be counted as two lines by the parser and as one by the stop check, and would break the file's line endings; a tab
+    /// or other control character is read differently by different controllers. Checked before the dwell, so a broken dwell
+    /// template is refused for it.
     public var lineBreakProblem: String? {
-        let templates = (prelude ?? []) + preamble + toolChange + [toolLengthOffset, spindleOn, dwell, spindleOff, rapid, linear,
-                                                                   arcCW, arcCCW] + footer + (pause ?? [])
-        guard templates.contains(where: { $0.unicodeScalars.contains { $0 == "\r" || $0 == "\n" } }) else { return nil }
-        return "A template line contains a line break: put each line on its own line."
+        let scalars = templateLines.flatMap(\.unicodeScalars)
+        if scalars.contains(where: { $0 == "\r" || $0 == "\n" }) {
+            return "A template line contains a line break: put each line on its own line."
+        }
+        if scalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            return "A template line contains a tab or another control character: use spaces."
+        }
+        return nil
+    }
+
+    private var templateLines: [String] {
+        (prelude ?? []) + preamble + toolChange + [toolLengthOffset, spindleOn, dwell, spindleOff, rapid, linear, arcCW, arcCCW]
+            + footer + (pause ?? [])
     }
 
     /// Why this post would write what its controller misreads, or nil. Checked by the builder like `dwellProblem`, so a copy
@@ -341,6 +346,10 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     ///   controller setting).
     public var postProblem: String? {
         if let lineBreakProblem { return lineBreakProblem }
+        if templateLines.contains(where: { !GCodeParser.parse($0, comments: parserComments).nestedCommentLines.isEmpty }) {
+            return "A template line has a \"(\" inside a ( … ) comment: comments do not nest, so the first \")\" ends it and the "
+                + "rest of the line runs as code."
+        }
         if commentStyle == .apostrophe, controller != nil {
             return "A post that writes ' comments cannot declare a controller for touch-plate tool changes: Mach4 and GRBL are "
                 + "not documented to read them."

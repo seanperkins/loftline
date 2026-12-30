@@ -304,7 +304,7 @@ public enum GCodeReader {
         // The name is greedy, so a name that itself contains " - " keeps it: the kind is the part after the last " - ".
         let pattern = "T([0-9]+):[ ]*(.+)[ ]+-[ ]+([A-Za-z-]+(?: [A-Za-z-]+)*),[ ]*dia[ ]+([0-9.]+)[ ]*(in|mm)"
         guard let re = try? NSRegularExpression(pattern: pattern) else { return out }
-        for line in text.split(whereSeparator: { $0 == "\n" || $0 == "\r\n" }).prefix(400) {
+        for line in GCodeParser.lines(text).lazy.filter({ !$0.isEmpty }).prefix(400) {
             let s = String(line)
             guard let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)), m.numberOfRanges == 6 else { continue }
             func group(_ k: Int) -> String? { Range(m.range(at: k), in: s).map { String(s[$0]) } }
@@ -327,7 +327,7 @@ public enum GCodeReader {
         case .any: [";", "'"]
         }
         var out: [(text: String, comment: String?)] = [("", nil)]
-        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+        for raw in GCodeParser.lines(text) {
             let s = String(raw)
             var comment: String?
             if let o = s.firstIndex(where: { (parentheses && $0 == "(") || endOfLine.contains($0) }) {
