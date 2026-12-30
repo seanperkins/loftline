@@ -191,20 +191,23 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         }
     }
 
+    /// Parentheses become brackets in every style: they cannot nest in `( … )`, and one anywhere locks up some senders (Carbide
+    /// Motion, #105). In a `'` comment, which runs to the end of the line, a `'` is plain text.
     public func comment(_ text: String) -> String {
-        let text = Self.asciiOnly(text)
+        let clean = commentText(text)
         switch commentStyle {
-        case .parentheses:
-            // Parentheses cannot nest in G-code comments.
-            let clean = text.replacingOccurrences(of: "(", with: "[").replacingOccurrences(of: ")", with: "]")
-            return "( \(clean) )"
-        case .semicolon:
-            // Brackets too: a parenthesis anywhere locks up some senders (Carbide Motion, #105).
-            return "; " + text.replacingOccurrences(of: "(", with: "[").replacingOccurrences(of: ")", with: "]")
-        case .apostrophe:
-            // The comment runs to the end of the line, so a `'` inside it is plain text; brackets as in the other styles.
-            return "' " + text.replacingOccurrences(of: "(", with: "[").replacingOccurrences(of: ")", with: "]")
+        case .parentheses: return "( \(clean) )"
+        case .semicolon: return "; " + clean
+        case .apostrophe: return "' " + clean
         }
+    }
+
+    /// Text for inside a comment: plain ASCII, brackets for parentheses, and on GRBL a space for `?`, `~` and `!`, which GRBL
+    /// acts on as real-time commands wherever they appear in a line.
+    func commentText(_ text: String) -> String {
+        let clean = TemplateRenderer.commentSafe(text)
+        guard DialectChecks.isGRBL(self) else { return clean }
+        return String(clean.map { DialectChecks.grblRealtimeCharacters.contains($0) ? " " : $0 })
     }
 
     /// Controllers vary in how they treat non-ASCII bytes; keep comments plain ASCII. Control

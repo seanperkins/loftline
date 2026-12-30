@@ -128,9 +128,9 @@ struct ProgramBuilder {
             "HOME_X": fmt(setup.home.x),
             "HOME_Y": fmt(setup.home.y),
             "HOME_Z": fmt(coords.homeZ),
-            "JOB_NAME": TemplateRenderer.commentSafe(job.name),
-            "POST_NAME": TemplateRenderer.commentSafe(profile.name),
-            "POST_VERSION": TemplateRenderer.commentSafe(profile.version),
+            "JOB_NAME": profile.commentText(job.name),
+            "POST_NAME": profile.commentText(profile.name),
+            "POST_VERSION": profile.commentText(profile.version),
             "SECONDS": NumberFormat.compact(profile.spindleDwellSeconds),
         ]
     }
@@ -139,7 +139,7 @@ struct ProgramBuilder {
         var values = baseValues()
         if let tp = tool {
             values["T"] = String(tp.tool.number)
-            values["TOOL_NAME"] = TemplateRenderer.commentSafe(tp.tool.name)
+            values["TOOL_NAME"] = profile.commentText(tp.tool.name)
             values["S"] = NumberFormat.fixed(tp.spindleRPM, decimals: 0)
         }
         return TemplateRenderer(values: values).render(lines)
@@ -195,7 +195,7 @@ struct ProgramBuilder {
         w.retract(to: coords.safeZ)
         if profile.emitsBodyComments { w.comment("Pause after toolpath: \(tp.name)") }
         var values = baseValues()
-        values["MESSAGE"] = TemplateRenderer.commentSafe(pause.text(afterToolpath: tp.name))
+        values["MESSAGE"] = profile.commentText(pause.text(afterToolpath: tp.name))
         values["STOP"] = profile.stopCode(for: pause)
         for line in TemplateRenderer(values: values).render(profile.pauseLines) { w.code(line) }
     }
@@ -299,7 +299,7 @@ struct ProgramBuilder {
 
     /// A message the controller shows while it waits at the next `M0` (the pause's form, so Mach4 displays it).
     private func message(_ text: String, into w: inout GCodeWriter) {
-        let safe = TemplateRenderer.commentSafe(text)
+        let safe = profile.commentText(text)
         w.code(profile.commentStyle.message(safe))
     }
 

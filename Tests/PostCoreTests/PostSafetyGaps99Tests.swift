@@ -440,4 +440,26 @@ import Testing
         #expect(issues.contains { $0.severity == .error && $0.message.contains("block-delete line") && $0.line == 6 }, "\(issues)")
         #expect(issues.contains { $0.severity == .error && $0.message.contains("G91.1 in force") && $0.line == 9 }, "\(issues)")
     }
+
+    /// GRBL's serial interrupt acts on `?`, `~` and `!` and drops them, so `M0?1` reaches the parser as M01.
+    @Test func grblRealtimeCharactersAreRefusedAndKeptOutOfComments() throws {
+        for stop in ["M0?1", "M0~1", "M0!1"] {
+            let p = try PostProfile.fromJSON(copy(BuiltInPosts.genericGRBLInch) { $0.toolChange = ["M5", stop] }.toJSON())
+            #expect(PostDraftReport.sampleStopProblem(p) != nil, "\(stop)")
+            #expect(!PostDraftReport.make(p).canSave, "\(stop)")
+            let issues = validate(wrap("M5\n\(stop)\nM3 S18000"), profile: p, units: .inch)
+            #expect(issues.contains { $0.severity == .error && $0.message.contains("real-time") && $0.line == 6 }, "\(stop): \(issues)")
+        }
+        let arcs = try PostProfile.fromJSON(copy(BuiltInPosts.genericGRBLInch) { $0.preamble.append("G90?.1") }.toJSON())
+        #expect(!PostDraftReport.make(arcs).canSave)
+        #expect(validate(wrap("(Done!)"), profile: arcs, units: .inch).contains { $0.message.contains("real-time") })
+
+        var named = cut("Done?!~")
+        named.tool.name = "Bit!"
+        let job = PostJob(name: "Job?", units: .inch, job: PostFixtures.job(), toolpaths: [named])
+        let grbl = try TemplatePostProcessor(profile: BuiltInPosts.genericGRBLInch).post(job)
+        #expect(!grbl.contains { DialectChecks.grblRealtimeCharacters.contains($0) })
+        #expect(validate(grbl, profile: BuiltInPosts.genericGRBLInch).filter { $0.severity == .error }.isEmpty)
+        #expect(try TemplatePostProcessor(profile: BuiltInPosts.avidMach4Inch).post(job).contains("Done?!~"))
+    }
 }

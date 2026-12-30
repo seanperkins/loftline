@@ -151,6 +151,11 @@ public struct GCodeValidator: Sendable {
         let grbl = DialectChecks.isGRBL(profile)
         if grbl {
             for (index, raw) in GCodeParser.lines(gcode).enumerated() {
+                if raw.contains(where: DialectChecks.grblRealtimeCharacters.contains) {
+                    carried.add("grbl-realtime-char", .error, line: index + 1,
+                                "GRBL acts on '?', '~' and '!' as real-time commands wherever they appear, even in a comment, and "
+                                    + "drops them from the line (M0?1 reads as M01)")
+                }
                 let bytes = GCodeParser.stripComments(raw, comments: profile.parserComments).code.utf8.filter { $0 > 0x20 }.count
                 if bytes > DialectChecks.grblLineBufferBytes {
                     carried.add("line-length", .warning, line: index + 1,

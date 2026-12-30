@@ -23,6 +23,9 @@ public enum DialectChecks {
     /// GRBL's line buffer, `LINE_BUFFER_SIZE` 80 less its terminator (`protocol.h`), filled after `protocol.c` drops comments,
     /// spaces and control characters (#99 item 5).
     static let grblLineBufferBytes = 79
+    /// Status, cycle start and feed hold: GRBL's serial interrupt acts on them and drops them before the line is buffered
+    /// (`serial.c`), even inside a comment.
+    static let grblRealtimeCharacters: Set<Character> = ["?", "~", "!"]
     /// RS274NGC / LinuxCNC / Mach3 / Mach4 raw line buffer limit (#99 item 5).
     static let rs274MaxLineLength = 256
     /// CNC12's documented dwell range, seconds.

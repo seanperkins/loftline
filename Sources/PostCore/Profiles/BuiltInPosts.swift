@@ -311,7 +311,7 @@ public enum BuiltInPosts {
     public static func family(of id: String) -> String? {
         if profile(id: id) != nil { return id }
         let base = stem(of: id)
-        return base != id && profile(id: base) != nil ? base : nil
+        return profile(id: base) != nil ? base : nil
     }
 
     /// `id` without its `-custom-<n>` suffixes (a copy of a copy has several).
