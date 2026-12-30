@@ -1444,7 +1444,9 @@
   rejects `G90.1` and raises Error 33 on arcs below 3 decimals (mm) or 4 (inch); a literal arc is checked even when the post writes
   its own arcs as lines. `( … )` comments do not nest (one comment flag, closed by the first `)`), so a nested `(` is an error: with
   nesting read differently by the validator and the controller, `((note)M1` would hide a live M1. A bare CR ends a line, and the arc
-  centre mode is read from parsed code, never from text that may sit in a comment.
+  centre mode is read from parsed code, never from text that may sit in a comment. Spaces mean nothing inside a word (`M0 1` is
+  M01, `G90 .1` is G90.1), a `/` after the start of a line is an error (GRBL drops it and joins the words), and a block-delete
+  `G90.1`/`G91.1` sets no mode, since the controller may skip it.
 
 
 

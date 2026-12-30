@@ -91,16 +91,15 @@ public enum GCodeParser {
             }
             if trimmed.isEmpty || trimmed == "%" { continue }
             var words: [GCodeBlock.Word] = []
-            let chars = Array(trimmed.uppercased())
+            // Spaces and tabs mean nothing anywhere in a line (RS274NGC 3.3.1, GRBL `protocol.c`): `M0 1` is M01.
+            let chars = Array(trimmed.uppercased().filter { $0 != " " && $0 != "\t" })
             var i = 0
             while i < chars.count {
                 let c = chars[i]
-                if c == " " || c == "\t" { i += 1; continue }
                 guard c.isLetter else {
                     garbage.append((lineNo, String(c))); i += 1; continue
                 }
                 var j = i + 1
-                while j < chars.count, chars[j] == " " || chars[j] == "\t" { j += 1 }
                 var num = ""
                 while j < chars.count, chars[j].isNumber || chars[j] == "." || chars[j] == "-" || chars[j] == "+" {
                     num.append(chars[j]); j += 1

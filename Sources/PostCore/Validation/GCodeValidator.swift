@@ -125,7 +125,11 @@ public struct GCodeValidator: Sendable {
         var check = MotionChecker(profile: profile, job: job, jobUnits: units, units: profile.units, checksTravel: true)
         var carried = IssueCollector()
         for g in parsed.garbage {
-            if profile.parserComments == .apostrophe {
+            if g.text == "/" {
+                carried.add("mid-line-slash", .error, line: g.line,
+                            "A '/' after the start of a line: GRBL drops it and joins the words around it (M0/1 reads as M01), "
+                                + "other controllers refuse the line")
+            } else if profile.parserComments == .apostrophe {
                 // A controller that reads only `'` comments runs any other text as code.
                 if ["(", ")", ";"].contains(g.text) {
                     carried.add("garbage-comment", .error, line: g.line,
@@ -164,7 +168,6 @@ public struct GCodeValidator: Sendable {
             carried.add("nested-comment", .error, line: line,
                         "A '(' inside a ( … ) comment: comments do not nest, so the first ')' ends it and the rest of the line runs as code")
         }
-        var absoluteArcMode: Bool?
         // Reported at most once, without a "(n more)" count, so the message matches `DialectChecks` and merges with it.
         var reportedGRBLArcPrecision = false, reportedGRBLAbsoluteArcs = false
         func reportGRBLAbsoluteArcs(line: Int) {
@@ -173,6 +176,7 @@ public struct GCodeValidator: Sendable {
             carried.add("grbl-absolute-arcs", .error, line: line, DialectChecks.grblAbsoluteArcsMessage)
         }
         let blockDeleted = Set(parsed.blockDeleteLines)
+        var absoluteArcMode: Bool?
         var pendingT = false
         // The last spindle word (3, 4 or 5): MASSO wants an M5 before M6, not just a spindle never started.
         var lastSpindleWord: Double?
@@ -257,10 +261,14 @@ public struct GCodeValidator: Sendable {
                     }
                     gUnits = u
                 case 90: absolute = true; sawAbsolute = true
-                case 90.1:
-                    absoluteArcMode = true
-                    if grbl { reportGRBLAbsoluteArcs(line: b.line) }
-                case 91.1: absoluteArcMode = false
+                case 90.1, 91.1:
+                    if g == 90.1, grbl { reportGRBLAbsoluteArcs(line: b.line) }
+                    if blockDeleted.contains(b.line) {
+                        carried.add("arc-centre-mode-block-delete", .error, line: b.line,
+                                    "G90.1/G91.1 on a block-delete line: the arc centre mode would depend on the Block Delete switch")
+                    } else {
+                        absoluteArcMode = g == 90.1
+                    }
                 case 91:
                     absolute = false
                     carried.add("incremental", .warning, line: b.line, "Incremental positioning (G91) in program")

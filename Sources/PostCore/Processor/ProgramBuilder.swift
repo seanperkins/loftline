@@ -57,8 +57,10 @@ struct ProgramBuilder {
         w.code(profile.unitsCode)
         let preamble = render(profile.preamble)
         for line in preamble { w.code(line) }
-        // Absolute arc centres are never a controller's default: state the mode unless the preamble's code leaves it set.
-        let preambleArcMode = GCodeParser.parse(preamble.joined(separator: "\n"), comments: profile.parserComments).blocks
+        // Absolute arc centres are never a controller's default: state the mode unless the preamble's code leaves it set
+        // (a block-delete line may be skipped, so it sets nothing).
+        let parsedPreamble = GCodeParser.parse(preamble.joined(separator: "\n"), comments: profile.parserComments)
+        let preambleArcMode = parsedPreamble.blocks.filter { !parsedPreamble.blockDeleteLines.contains($0.line) }
             .flatMap { $0.values("G") }.last { $0 == 90.1 || $0 == 91.1 }
         if profile.arcOutput == .absoluteIJ, preambleArcMode != 90.1 {
             w.code("G90.1")

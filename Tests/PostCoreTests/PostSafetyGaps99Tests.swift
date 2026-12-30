@@ -406,4 +406,38 @@ import Testing
         #expect(issues.contains { $0.severity == .warning && $0.message.hasPrefix(DialectChecks.grblArcPrecisionWarningPrefix) },
                 "\(issues)")
     }
+
+    /// Spaces and a mid-line `/` mean nothing to GRBL (`M0 1` and `M0/1` are M01, `G90 .1` is G90.1): none passes as a stop.
+    @Test func spacedAndSlashedWordsAreReadAsTheControllerJoinsThem() throws {
+        let parsed = GCodeParser.parse("M0 1\nG90 .1\nG0 X 1 0", comments: .standard)
+        #expect(parsed.garbage.isEmpty)
+        #expect(parsed.blocks[0].has("M", 1) && parsed.blocks[1].has("G", 90.1) && parsed.blocks[2].value("X") == 10)
+
+        for stop in ["M0 1", "M0/1"] {
+            let p = try PostProfile.fromJSON(copy(BuiltInPosts.genericGRBLInch) { $0.toolChange = ["M5", stop] }.toJSON())
+            #expect(PostDraftReport.sampleStopProblem(p) != nil, "\(stop)")
+            #expect(!PostDraftReport.make(p).canSave, "\(stop)")
+            let issues = validate(wrap("M5\n\(stop)\nM3 S18000"), profile: p, units: .inch)
+            #expect(issues.contains { $0.severity == .error && $0.line == 6 }, "\(stop): \(issues)")
+        }
+        let arcs = copy(BuiltInPosts.genericGRBLInch) { $0.preamble.append("G90 .1") }
+        #expect(!PostDraftReport.make(arcs).canSave)
+        #expect(validate(wrap("G90 .1"), profile: arcs, units: .inch)
+            .contains { $0.severity == .error && $0.message == DialectChecks.grblAbsoluteArcsMessage })
+    }
+
+    /// A block-delete line may be skipped, so `/G90.1` neither states the arc centre mode for the builder nor for the validator.
+    @Test func blockDeletedArcCentreModeSetsNothing() throws {
+        let p = copy(BuiltInPosts.linuxCNCInch) { $0.arcOutput = .absoluteIJ; $0.preamble += ["G91.1", "/g90.1"] }
+        let text = try TemplatePostProcessor(profile: p).post(PostJob(name: "Arc", units: .inch, job: PostFixtures.job(),
+                                                                      toolpaths: [cut("A")]))
+        let lines = text.split(separator: "\n").map(String.init)
+        let skipped = try #require(lines.firstIndex(of: "/g90.1"))
+        #expect(lines[(skipped + 1)...].contains("G90.1"), "\(lines)")
+        #expect(!PostDraftReport.make(p).canSave)
+
+        let issues = validate(wrap("G91.1\n/g90.1\nG0 X2 Y1\nG1 Z-0.1 F30\nG2 X0 Y1 I1 J1"), profile: p, units: .inch)
+        #expect(issues.contains { $0.severity == .error && $0.message.contains("block-delete line") && $0.line == 6 }, "\(issues)")
+        #expect(issues.contains { $0.severity == .error && $0.message.contains("G91.1 in force") && $0.line == 9 }, "\(issues)")
+    }
 }

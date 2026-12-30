@@ -95,8 +95,7 @@ public struct PostProfileStore {
     /// A fresh id for a copy of `base`: an existing `-custom-<n>` suffix is dropped first, and every file name in the folder
     /// (whether it loads or not) and every built-in id is avoided, case-folded (the volume usually ignores case).
     public func newID(from base: String) -> String {
-        var stem = base
-        if let r = stem.range(of: #"(-custom-[0-9]+)+$"#, options: .regularExpression) { stem.removeSubrange(r) }
+        let stem = BuiltInPosts.stem(of: base)
         let taken = Set(jsonFiles().map { $0.deletingPathExtension().lastPathComponent.lowercased() }
                         + BuiltInPosts.all.map { $0.id.lowercased() })
         if stem != base, !taken.contains(base.lowercased()) { return base }
@@ -113,8 +112,7 @@ public struct PostProfileStore {
         let taken = Set(jsonFiles().map { $0.deletingPathExtension().lastPathComponent.lowercased() }
                         + BuiltInPosts.all.map { $0.id.lowercased() })
         guard taken.contains(base.lowercased()) else { return base }
-        var stem = base
-        if let r = stem.range(of: #"(-custom-[0-9]+)+$"#, options: .regularExpression) { stem.removeSubrange(r) }
+        let stem = BuiltInPosts.stem(of: base)
         var n = 1
         while taken.contains("\(stem)-custom-\(n)".lowercased()) { n += 1 }
         return "\(stem)-custom-\(n)"
