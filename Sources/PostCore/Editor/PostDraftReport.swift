@@ -72,7 +72,8 @@ public struct PostDraftReport: Sendable {
     /// (#128), since a post file or a project copy never passes the editor; it cannot be checked in `ProgramBuilder.build`,
     /// through which the sample itself is posted.
     public static func sampleStopProblem(_ post: PostProfile) -> String? {
-        let sample = plainSample(post)
+        var sample = plainSample(post)
+        sample.bodyComments = nil
         guard let text = try? TemplatePostProcessor(profile: sample).post(PostSampleJob.job(for: post)) else { return nil }
         return stopProblems(text: text, parsed: GCodeParser.parse(text, comments: sample.parserComments)).first
     }
@@ -209,7 +210,18 @@ public struct PostDraftReport: Sendable {
             issues.append(issue)
             problems.append(label + "The sample program: \(issue.description)")
         }
-        problems += Self.stopProblems(text: text, parsed: parsed).map { label + $0 }
+        let stopText: String
+        let stopParsed: GCodeParser.Result
+        if post.emitsBodyComments {
+            stopText = text
+            stopParsed = parsed
+        } else {
+            var marked = post
+            marked.bodyComments = nil
+            stopText = (try? TemplatePostProcessor(profile: marked).post(job)) ?? text
+            stopParsed = GCodeParser.parse(stopText, comments: marked.parserComments)
+        }
+        problems += Self.stopProblems(text: stopText, parsed: stopParsed).map { label + $0 }
         return text
     }
 

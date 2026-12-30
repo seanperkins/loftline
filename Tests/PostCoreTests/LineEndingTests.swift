@@ -36,7 +36,7 @@ import Testing
         #expect(p.requiredSchemaVersion == 5)
         p.commentStyle = .apostrophe
         #expect(p.requiredSchemaVersion == 5)
-        #expect(PostProfile.currentSchemaVersion == 5)
+        #expect(PostProfile.currentSchemaVersion >= 5)
     }
 
     @Test func crlfSurvivesJSONAndLFCannotBeSpelledOut() throws {

@@ -81,7 +81,7 @@ struct ProgramBuilder {
                 coolantOff(&coolantOn, into: &w)
                 if let c = tp.coolant { w.code(c.code); coolantOn = c }
             }
-            w.comment("Toolpath: \(tp.name) [\(tp.kind.displayName)]")
+            if profile.emitsBodyComments { w.comment("Toolpath: \(tp.name) [\(tp.kind.displayName)]") }
             writeMoves(tp.moves, into: &w)
             // A stop belongs between toolpaths: the program's own end already stops the machine.
             if let pause = tp.pauseAfter {   // `ProgramPauses.effective`: a toolpath that cuts follows
@@ -188,7 +188,7 @@ struct ProgramBuilder {
     /// Retract, stop the spindle, show the message and wait for the operator (M0, or M1 for an optional stop).
     private func writePause(_ pause: PauseStep, after tp: Toolpath, into w: inout GCodeWriter) {
         w.retract(to: coords.safeZ)
-        w.comment("Pause after toolpath: \(tp.name)")
+        if profile.emitsBodyComments { w.comment("Pause after toolpath: \(tp.name)") }
         var values = baseValues()
         values["MESSAGE"] = TemplateRenderer.commentSafe(pause.text(afterToolpath: tp.name))
         values["STOP"] = profile.stopCode(for: pause)

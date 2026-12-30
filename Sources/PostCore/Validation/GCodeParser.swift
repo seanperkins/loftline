@@ -41,27 +41,33 @@ public enum GCodeParser {
         public var blockDeleteLines: [Int] = []
     }
 
-    public static func parse(_ text: String, comments: Comments) -> Result {
-        var blocks: [GCodeBlock] = []
-        var garbage: [(Int, String)] = []
-        var blockDeleteLines: [Int] = []
-        var lineNo = 0
+    /// Returns `raw` with comments removed according to `comments`. Shared by `parse` and the validator's GRBL line-length check.
+    static func stripComments(_ raw: Substring, comments: Comments) -> String {
         let parentheses = comments != .apostrophe
         let endOfLine: Set<Character> = switch comments {
         case .standard: [";"]
         case .apostrophe: ["'"]
         case .any: [";", "'"]
         }
+        var body = ""
+        var depth = 0
+        for ch in raw {
+            if endOfLine.contains(ch) && depth == 0 { break }
+            if parentheses, ch == "(" { depth += 1; continue }
+            if parentheses, ch == ")" { depth = max(0, depth - 1); continue }
+            if depth == 0 { body.append(ch) }
+        }
+        return body
+    }
+
+    public static func parse(_ text: String, comments: Comments) -> Result {
+        var blocks: [GCodeBlock] = []
+        var garbage: [(Int, String)] = []
+        var blockDeleteLines: [Int] = []
+        var lineNo = 0
         for raw in text.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
             lineNo += 1
-            var body = ""
-            var depth = 0
-            for ch in raw {
-                if endOfLine.contains(ch) && depth == 0 { break }
-                if parentheses, ch == "(" { depth += 1; continue }
-                if parentheses, ch == ")" { depth = max(0, depth - 1); continue }
-                if depth == 0 { body.append(ch) }
-            }
+            let body = stripComments(raw, comments: comments)
             var trimmed = body.trimmingCharacters(in: .whitespaces)
             // A `/` first, or after a line number (`N10 /M5`, which a numbering post writes), is block delete.
             let unnumbered = trimmed.first.map { $0 == "N" || $0 == "n" } == true

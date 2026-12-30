@@ -144,6 +144,31 @@ public struct GCodeValidator: Sendable {
         // MASSO changes tools only with the spindle stopped and the T word first ("Txx M06 is correct and behaves differently
         // to M06 Txx"), and skips a block-delete line when Block Delete is on (#99 item 11).
         let masso = BuiltInPosts.family(of: profile.id).map(DialectChecks.massoIDs.contains) ?? false
+        let grbl = DialectChecks.isGRBL(profile)
+        let rs274LineLimit = !grbl && DialectChecks.isRS274LineLengthFamily(profile)
+        if grbl || rs274LineLimit {
+            var lineNo = 0
+            for raw in gcode.split(omittingEmptySubsequences: false, whereSeparator: { $0 == "\n" || $0 == "\r\n" }) {
+                lineNo += 1
+                if grbl {
+                    let code = GCodeParser.stripComments(raw, comments: profile.parserComments)
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if code.count > DialectChecks.grblMaxCodeLineLength {
+                        carried.add("line-length", .warning, line: lineNo,
+                                    "Line exceeds GRBL's \(DialectChecks.grblMaxCodeLineLength)-character serial buffer "
+                                        + "(\(code.count) characters of code after stripping comments): GRBL may overflow and drop the line")
+                    }
+                } else {
+                    let line = raw.last == "\r" ? raw.dropLast() : raw
+                    if line.count > DialectChecks.rs274MaxLineLength {
+                        carried.add("line-length", .warning, line: lineNo,
+                                    "Line exceeds the \(DialectChecks.rs274MaxLineLength)-character controller line limit "
+                                        + "(\(line.count) characters)")
+                    }
+                }
+            }
+        }
+        var reportedGRBLArcPrecision = false
         let blockDeleted = Set(parsed.blockDeleteLines)
         var pendingT = false
         // The last spindle word (3, 4 or 5): MASSO wants an M5 before M6, not just a spindle never started.
@@ -229,6 +254,10 @@ public struct GCodeValidator: Sendable {
                     }
                     gUnits = u
                 case 90: absolute = true; sawAbsolute = true
+                case 90.1:
+                    if grbl {
+                        carried.add("grbl-absolute-arcs", .error, line: b.line, DialectChecks.grblAbsoluteArcsMessage)
+                    }
                 case 91:
                     absolute = false
                     carried.add("incremental", .warning, line: b.line, "Incremental positioning (G91) in program")
@@ -274,7 +303,12 @@ public struct GCodeValidator: Sendable {
                 switch m {
                 case 3, 4: spindleOn = true; lastSpindleWord = m
                 case 5: spindleOn = false; lastSpindleWord = m
-                case 0, 1: stop = Int(m)
+                case 0, 1:
+                    stop = Int(m)
+                    if m == 1, !profile.honoursOptionalStop {
+                        carried.add("optional-stop-unsupported", .error, line: b.line,
+                                    DialectChecks.unsupportedOptionalStopMessage(for: profile))
+                    }
                 case 6:
                     if masso {
                         if lastSpindleWord != 5 {
@@ -326,6 +360,12 @@ public struct GCodeValidator: Sendable {
                b.values("G").filter({ [0, 1, 2, 3, 28, 30].contains($0) }).count > 1 {
                 carried.add("reference-and-motion", .error, line: b.line,
                             "G28/G30 and a motion code on one block: which move the controller makes is ambiguous")
+            }
+            if !nonMotion, (motion == 2 || motion == 3), grbl, !reportedGRBLArcPrecision,
+               bx != nil || by != nil || bz != nil || b.value("I") != nil || b.value("J") != nil || b.value("R") != nil,
+               let message = DialectChecks.grblArcPrecisionMessage(for: profile, requireArcOutputEnabled: false) {
+                reportedGRBLArcPrecision = true
+                carried.add("grbl-arc-precision", .warning, line: b.line, message)
             }
             if !nonMotion, bx != nil || by != nil || bz != nil {
                 if let m = reference ? 0 : motion {

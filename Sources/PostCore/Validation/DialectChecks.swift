@@ -9,18 +9,76 @@ public enum DialectChecks {
     public static let uccncUnitsWarningPrefix = "UCCNC takes units from its profile"
     public static let centroidDwellWarningPrefix = "CNC12 reads G4 P in seconds"
     public static let grblSettingsWarningPrefix = "GRBL scales S against $30"
+    public static let grblAbsoluteArcsMessage =
+        "GRBL rejects G90.1 (absolute arc centres; it accepts only incremental I/J, G91.1): switch Arcs to Incremental I J or Lines."
+    public static let grblArcPrecisionWarningPrefix = "GRBL arc precision is too coarse"
     static let massoIDs: Set<String> = [BuiltInPosts.massoG3Inch.id, BuiltInPosts.massoG3MM.id]
     static let uccncIDs: Set<String> = [BuiltInPosts.uccncInch.id, BuiltInPosts.uccncMM.id]
     static let centroidIDs: Set<String> = [BuiltInPosts.centroidInch.id, BuiltInPosts.centroidMM.id]
     static let grblIDs: Set<String> = [BuiltInPosts.genericGRBLInch.id, BuiltInPosts.genericGRBLMM.id]
+    static let carbideIDs: Set<String> = [BuiltInPosts.carbideMotionInch.id, BuiltInPosts.carbideMotionMM.id]
+    static let mach4IDs: Set<String> = [BuiltInPosts.avidMach4Inch.id, BuiltInPosts.avidMach4MM.id]
+    static let linuxCNCIDs: Set<String> = [BuiltInPosts.linuxCNCInch.id, BuiltInPosts.linuxCNCMM.id,
+                                           BuiltInPosts.onefinityBBInch.id, BuiltInPosts.onefinityBBMM.id]
+    /// GRBL serial receive buffer limit (comments stripped before counting per GRBL `protocol.c`, #99 item 5).
+    static let grblMaxCodeLineLength = 80
+    /// RS274NGC / LinuxCNC / Mach3 / Mach4 raw line buffer limit (#99 item 5).
+    static let rs274MaxLineLength = 256
     /// CNC12's documented dwell range, seconds.
     static let centroidDwell = 0.01...327.67
     static let haasIDs: Set<String> = [BuiltInPosts.haasInch.id, BuiltInPosts.haasMM.id]
     /// Haas's programming workbook's G04 maximum, seconds.
     static let haasMaxDwell = 1000.0
 
+    /// True for the built-in GRBL family (including copies) and any custom post declaring `.grbl`.
+    static func isGRBL(_ profile: PostProfile) -> Bool {
+        profile.controller == .grbl || BuiltInPosts.family(of: profile.id).map(grblIDs.contains) == true
+    }
+
+    /// True for Mach4/LinuxCNC-family posts (including Buildbotics and copies) and any custom post declaring `.mach4`.
+    static func isRS274LineLengthFamily(_ profile: PostProfile) -> Bool {
+        if profile.controller == .mach4 { return true }
+        guard let family = BuiltInPosts.family(of: profile.id) else { return false }
+        return mach4IDs.contains(family) || linuxCNCIDs.contains(family)
+    }
+
+    /// Warning when a GRBL post's coordinate precision is below GRBL's Error 33 arc threshold (3 decimals mm / 4 inch; #99 item 8).
+    static func grblArcPrecisionMessage(for profile: PostProfile, requireArcOutputEnabled: Bool = true) -> String? {
+        guard isGRBL(profile) else { return nil }
+        if requireArcOutputEnabled, profile.arcOutput == .linearize { return nil }
+        let minDecimals = profile.units == .inch ? 4 : 3
+        guard profile.decimals < minDecimals else { return nil }
+        let unit = profile.units == .inch ? "inch" : "mm"
+        let plural = profile.decimals == 1 ? "" : "s"
+        return "\(grblArcPrecisionWarningPrefix) (\(profile.decimals) decimal\(plural) in \(unit); "
+            + "GRBL needs at least \(minDecimals) to avoid Error 33 on arcs): "
+            + "raise Decimals to \(minDecimals) or switch Arcs to Lines."
+    }
+
+    /// Error message when a controller without an Optional Stop switch receives `M1` (#99 item 6).
+    static func unsupportedOptionalStopMessage(for profile: PostProfile) -> String {
+        if isGRBL(profile) {
+            return "GRBL ignores M1 (optional stop) and will not pause the machine: use M0."
+        }
+        if let family = BuiltInPosts.family(of: profile.id) {
+            if carbideIDs.contains(family) {
+                return "Carbide Motion treats M1 as Sleep rather than a standard optional stop and may not pause the machine: use M0."
+            }
+            if massoIDs.contains(family) {
+                return "MASSO has no documented Optional Stop switch for M1 and may not pause the machine: use M0."
+            }
+            if uccncIDs.contains(family) {
+                return "UCCNC has no documented Optional Stop switch for M1 and may not pause the machine: use M0."
+            }
+            if BuiltInPosts.ncstudioIDs.contains(family) {
+                return "NcStudio has no documented Optional Stop switch for M1 and may not pause the machine: use M0."
+            }
+        }
+        return "This controller does not support M1 as a switchable optional stop and may not pause the machine: use M0."
+    }
+
     public static func issues(toolpaths: [Toolpath], profile: PostProfile) -> [GCodeIssue] {
-        guard let family = BuiltInPosts.family(of: profile.id) else { return [] }
+        let family = BuiltInPosts.family(of: profile.id)
         // Only toolpaths that post: one with no moves is left out of the program (`ProgramBuilder`).
         let posting = toolpaths.filter { !$0.moves.isEmpty }
         var out: [GCodeIssue] = []
@@ -29,6 +87,16 @@ public enum DialectChecks {
             var seen = Set<String>()
             return names.filter { seen.insert($0).inserted }.joined(separator: ", ")
         }
+
+        // GRBL arc safety (#99 item 8): covers the built-in GRBL family, copies, and custom posts declaring `.grbl`.
+        if isGRBL(profile) {
+            if profile.arcOutput == .absoluteIJ { error(grblAbsoluteArcsMessage) }
+            if let message = grblArcPrecisionMessage(for: profile) {
+                out.append(GCodeIssue(severity: .warning, message: message))
+            }
+        }
+
+        guard let family else { return out }
 
         if let reason = BuiltInPosts.noCoolantReasons[family] {
             let cooled = posting.filter { $0.coolant != nil }.map(\.name)

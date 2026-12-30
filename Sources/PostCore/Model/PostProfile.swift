@@ -41,6 +41,11 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
             return String(decoding: out, as: UTF8.self)
         }
     }
+    /// Whether the builder emits body comments (`Toolpath: …`, `Pause after toolpath: …`; #99 item 5). nil emits them (the
+    /// default); `.omit` suppresses them so a post with `headerComments == false` can emit no generated comments at all.
+    /// One case only, like `UnitsCodes` and `LineEnding`, so no file can spell out the default and a built-in recognised by
+    /// value never drifts.
+    public enum BodyComments: String, Codable, Sendable { case omit }
     public enum ArcOutput: String, Codable, Sendable {
         /// G2/G3 with I J relative to the arc start (Mach default, GRBL).
         case incrementalIJ
@@ -108,13 +113,16 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     public var unitsCodes: UnitsCodes?
     /// nil = LF.
     public var lineEnding: LineEnding?
+    /// nil = emit body comments (`Toolpath: …`, `Pause after toolpath: …`).
+    public var bodyComments: BodyComments?
     /// The highest version of a post's JSON layout this LoftLine reads. A project or file whose copy has a higher version is
     /// refused, never read with fields or placeholders dropped. Raise it when a reader that drops a new field or placeholder
     /// could post different G-code (`controller` does not: without it a post cannot probe), and say in
     /// `requiredSchemaVersion` which content needs it. 2: `{MILLISECONDS}` in the dwell template. 3: `prelude`, `unitsCodes`,
     /// `{DECIMAL_SECONDS}` or `{APPROACH_Z}`. 4: the `apostrophe` comment style (an older LoftLine cannot decode it). 5: CRLF
-    /// line endings (an older LoftLine would write LF).
-    public static let currentSchemaVersion = 5
+    /// line endings (an older LoftLine would write LF). 6: `bodyComments = .omit` (an older LoftLine would still write body
+    /// comments).
+    public static let currentSchemaVersion = 6
     /// Always 1 in memory: a post is written with `requiredSchemaVersion` (`toJSON`, `snapshot`) and read back as 1, so the
     /// version never takes part in value equality (`BuiltInPosts.probeController` recognises a built-in by value).
     @SchemaVersion public var schemaVersion: Int = 1
@@ -132,7 +140,7 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
                 arcCW: String = "G2", arcCCW: String = "G3", arcOutput: ArcOutput = .incrementalIJ,
                 arcTolerance: Double, helicalArcs: Bool = true, modal: Bool = true, footer: [String],
                 limits: MachineLimits, rapidRate: Double, maxFeed: Double, pause: [String]? = nil,
-                lineEnding: LineEnding? = nil) {
+                lineEnding: LineEnding? = nil, bodyComments: BodyComments? = nil) {
         self.id = id; self.name = name; self.version = version; self.fileExtension = fileExtension
         self.units = units; self.commentStyle = commentStyle; self.lineNumbers = lineNumbers
         self.decimals = decimals; self.feedDecimals = feedDecimals; self.headerComments = headerComments
@@ -143,6 +151,7 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         self.arcCW = arcCW; self.arcCCW = arcCCW; self.arcOutput = arcOutput; self.arcTolerance = arcTolerance
         self.helicalArcs = helicalArcs; self.modal = modal; self.footer = footer; self.limits = limits
         self.rapidRate = rapidRate; self.maxFeed = maxFeed; self.pause = pause; self.lineEnding = lineEnding
+        self.bodyComments = bodyComments
     }
 
     /// Spindle off, the message where the controller shows it (`CommentStyle.message`), then the stop.
@@ -162,6 +171,9 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
 
     /// The pause template in effect.
     public var pauseLines: [String] { pause ?? Self.defaultPause(for: commentStyle) }
+
+    /// Whether the builder emits body comments (`Toolpath: …`, `Pause after toolpath: …`).
+    public var emitsBodyComments: Bool { bodyComments != .omit }
 
     /// Whether the controller can stop at M1 (an Optional Stop switch); where it cannot, an optional stop writes M0 and is
     /// described as a stop that always happens. A post declaring GRBL writes M0 (GRBL ignores M1, #115); a built-in family
@@ -222,11 +234,12 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         return try enc.encode(stamped)
     }
 
-    /// The oldest layout version that can read this post without posting different G-code: 4 for `'` comments (whatever else
-    /// it holds), 3 for a program wrapper, G70/G71,
+    /// The oldest layout version that can read this post without posting different G-code: 6 for `bodyComments = .omit`,
+    /// 5 for CRLF line endings, 4 for `'` comments (whatever else it holds), 3 for a program wrapper, G70/G71,
     /// `{DECIMAL_SECONDS}` or `{APPROACH_Z}` (an older LoftLine drops the field or prints the placeholder), 2 for a dwell in
     /// milliseconds (it leaves `{MILLISECONDS}` in the text), else 1, which every LoftLine since `schemaVersion` reads.
     public var requiredSchemaVersion: Int {
+        if bodyComments == .omit { return 6 }
         if lineEnding == .crlf { return 5 }
         if commentStyle == .apostrophe { return 4 }
         let templates = (prelude ?? []) + preamble + toolChange + [toolLengthOffset, spindleOn, dwell] + footer + (pause ?? [])
