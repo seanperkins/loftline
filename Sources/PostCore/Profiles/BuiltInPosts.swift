@@ -310,9 +310,14 @@ public enum BuiltInPosts {
     /// (Duplicate names a copy `<built-in id>-custom-<n>`, `PostProfileStore.newID`), so a copy keeps its controller's rules.
     public static func family(of id: String) -> String? {
         if profile(id: id) != nil { return id }
-        guard let r = id.range(of: #"-custom-[0-9]+$"#, options: .regularExpression) else { return nil }
-        let base = String(id[..<r.lowerBound])
+        let base = stem(of: id)
         return profile(id: base) != nil ? base : nil
+    }
+
+    /// `id` without its `-custom-<n>` suffixes (a copy of a copy has several).
+    public static func stem(of id: String) -> String {
+        guard let r = id.range(of: #"(-custom-[0-9]+)+$"#, options: .regularExpression) else { return id }
+        return String(id[..<r.lowerBound])
     }
 
     /// The built-in families whose controller stops at M1 only with its Optional Stop switch on (Mach4, LinuxCNC). Every other

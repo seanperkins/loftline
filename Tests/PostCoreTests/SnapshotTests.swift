@@ -18,7 +18,7 @@ import Testing
         var p = BuiltInPosts.avidMach4Inch
         p.id = "x"; p.name = "X"; p.version = "9.9"; p.lineNumbers = true; p.pause = ["M0"]; p.helicalArcs = false
         p.spindleDwellSeconds = 0.25; p.arcTolerance = 0.00123; p.footer = ["M30", "%"]
-        p.prelude = ["%", "O1000"]; p.unitsCodes = .g70g71; p.lineEnding = .crlf
+        p.prelude = ["%", "O1000"]; p.unitsCodes = .g70g71; p.lineEnding = .crlf; p.bodyComments = .omit
         #expect(try PostProfile(snapshot: p.snapshot()) == p)
         #expect(try PostProfile.fromJSON(p.toJSON()) == p)
         let m = MachineDefinition(id: "m", name: "M", units: .millimeter, limits: BuiltInPosts.avidMach4MM.limits, postIDs: ["a", "b"],
@@ -42,7 +42,7 @@ import Testing
         }
         #expect(versionTwo.union(versionThree).union(versionFour).union(versionFive).allSatisfy { BuiltInPosts.profile(id: $0) != nil })
         #expect(object(try BuiltInMachines.all[0].snapshot())["schemaVersion"] == .number(1))
-        #expect(PostProfile.currentSchemaVersion == 5 && MachineDefinition.currentSchemaVersion == 1)
+        #expect(PostProfile.currentSchemaVersion == 6 && MachineDefinition.currentSchemaVersion == 1)
     }
 
     /// The written version is what the content needs (#99 item 1): an older LoftLine would print `{MILLISECONDS}` literally.

@@ -41,6 +41,8 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
             return String(decoding: out, as: UTF8.self)
         }
     }
+    /// One case only, like `UnitsCodes` and `LineEnding`: nil emits body comments, so no file can spell out the default.
+    public enum BodyComments: String, Codable, Sendable { case omit }
     public enum ArcOutput: String, Codable, Sendable {
         /// G2/G3 with I J relative to the arc start (Mach default, GRBL).
         case incrementalIJ
@@ -108,13 +110,15 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     public var unitsCodes: UnitsCodes?
     /// nil = LF.
     public var lineEnding: LineEnding?
+    public var bodyComments: BodyComments?
     /// The highest version of a post's JSON layout this LoftLine reads. A project or file whose copy has a higher version is
     /// refused, never read with fields or placeholders dropped. Raise it when a reader that drops a new field or placeholder
     /// could post different G-code (`controller` does not: without it a post cannot probe), and say in
     /// `requiredSchemaVersion` which content needs it. 2: `{MILLISECONDS}` in the dwell template. 3: `prelude`, `unitsCodes`,
     /// `{DECIMAL_SECONDS}` or `{APPROACH_Z}`. 4: the `apostrophe` comment style (an older LoftLine cannot decode it). 5: CRLF
-    /// line endings (an older LoftLine would write LF).
-    public static let currentSchemaVersion = 5
+    /// line endings (an older LoftLine would write LF). 6: `bodyComments = .omit` (an older LoftLine would still write body
+    /// comments).
+    public static let currentSchemaVersion = 6
     /// Always 1 in memory: a post is written with `requiredSchemaVersion` (`toJSON`, `snapshot`) and read back as 1, so the
     /// version never takes part in value equality (`BuiltInPosts.probeController` recognises a built-in by value).
     @SchemaVersion public var schemaVersion: Int = 1
@@ -132,7 +136,7 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
                 arcCW: String = "G2", arcCCW: String = "G3", arcOutput: ArcOutput = .incrementalIJ,
                 arcTolerance: Double, helicalArcs: Bool = true, modal: Bool = true, footer: [String],
                 limits: MachineLimits, rapidRate: Double, maxFeed: Double, pause: [String]? = nil,
-                lineEnding: LineEnding? = nil) {
+                lineEnding: LineEnding? = nil, bodyComments: BodyComments? = nil) {
         self.id = id; self.name = name; self.version = version; self.fileExtension = fileExtension
         self.units = units; self.commentStyle = commentStyle; self.lineNumbers = lineNumbers
         self.decimals = decimals; self.feedDecimals = feedDecimals; self.headerComments = headerComments
@@ -143,6 +147,7 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         self.arcCW = arcCW; self.arcCCW = arcCCW; self.arcOutput = arcOutput; self.arcTolerance = arcTolerance
         self.helicalArcs = helicalArcs; self.modal = modal; self.footer = footer; self.limits = limits
         self.rapidRate = rapidRate; self.maxFeed = maxFeed; self.pause = pause; self.lineEnding = lineEnding
+        self.bodyComments = bodyComments
     }
 
     /// Spindle off, the message where the controller shows it (`CommentStyle.message`), then the stop.
@@ -162,6 +167,8 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
 
     /// The pause template in effect.
     public var pauseLines: [String] { pause ?? Self.defaultPause(for: commentStyle) }
+
+    public var emitsBodyComments: Bool { bodyComments != .omit }
 
     /// Whether the controller can stop at M1 (an Optional Stop switch); where it cannot, an optional stop writes M0 and is
     /// described as a stop that always happens. A post declaring GRBL writes M0 (GRBL ignores M1, #115); a built-in family
@@ -184,20 +191,23 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         }
     }
 
+    /// Parentheses become brackets in every style: they cannot nest in `( … )`, and one anywhere locks up some senders (Carbide
+    /// Motion, #105). In a `'` comment, which runs to the end of the line, a `'` is plain text.
     public func comment(_ text: String) -> String {
-        let text = Self.asciiOnly(text)
+        let clean = commentText(text)
         switch commentStyle {
-        case .parentheses:
-            // Parentheses cannot nest in G-code comments.
-            let clean = text.replacingOccurrences(of: "(", with: "[").replacingOccurrences(of: ")", with: "]")
-            return "( \(clean) )"
-        case .semicolon:
-            // Brackets too: a parenthesis anywhere locks up some senders (Carbide Motion, #105).
-            return "; " + text.replacingOccurrences(of: "(", with: "[").replacingOccurrences(of: ")", with: "]")
-        case .apostrophe:
-            // The comment runs to the end of the line, so a `'` inside it is plain text; brackets as in the other styles.
-            return "' " + text.replacingOccurrences(of: "(", with: "[").replacingOccurrences(of: ")", with: "]")
+        case .parentheses: return "( \(clean) )"
+        case .semicolon: return "; " + clean
+        case .apostrophe: return "' " + clean
         }
+    }
+
+    /// Text for inside a comment: plain ASCII, brackets for parentheses, and on GRBL a space for `?`, `~` and `!`, which GRBL
+    /// acts on as real-time commands wherever they appear in a line.
+    func commentText(_ text: String) -> String {
+        let clean = TemplateRenderer.commentSafe(text)
+        guard DialectChecks.isGRBL(self) else { return clean }
+        return String(clean.map { DialectChecks.grblRealtimeCharacters.contains($0) ? " " : $0 })
     }
 
     /// Controllers vary in how they treat non-ASCII bytes; keep comments plain ASCII. Control
@@ -222,11 +232,12 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         return try enc.encode(stamped)
     }
 
-    /// The oldest layout version that can read this post without posting different G-code: 4 for `'` comments (whatever else
-    /// it holds), 3 for a program wrapper, G70/G71,
+    /// The oldest layout version that can read this post without posting different G-code: 6 for `bodyComments = .omit`,
+    /// 5 for CRLF line endings, 4 for `'` comments (whatever else it holds), 3 for a program wrapper, G70/G71,
     /// `{DECIMAL_SECONDS}` or `{APPROACH_Z}` (an older LoftLine drops the field or prints the placeholder), 2 for a dwell in
     /// milliseconds (it leaves `{MILLISECONDS}` in the text), else 1, which every LoftLine since `schemaVersion` reads.
     public var requiredSchemaVersion: Int {
+        if bodyComments == .omit { return 6 }
         if lineEnding == .crlf { return 5 }
         if commentStyle == .apostrophe { return 4 }
         let templates = (prelude ?? []) + preamble + toolChange + [toolLengthOffset, spindleOn, dwell] + footer + (pause ?? [])
@@ -304,14 +315,27 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         return dwellValues(seconds: seconds).filter { dwell.contains("{\($0.key)}") }.allSatisfy { (Double($0.value) ?? 1) != 0 }
     }
 
-    /// One line per template line: a line break inside one (a post read from JSON never passes the editor) would be counted
-    /// as two lines by the parser and as one by the stop check, and would break the file's line endings. Checked before the
-    /// dwell, so a broken dwell template is refused for its line break.
+    /// One line per template line, printable text only: a line break inside one (a post read from JSON never passes the editor)
+    /// would be counted as two lines by the parser and as one by the stop check, and would break the file's line endings; a tab,
+    /// another control character or a non-ASCII one is read differently by different controllers. Checked before the dwell, so a
+    /// broken dwell template is refused for it.
     public var lineBreakProblem: String? {
-        let templates = (prelude ?? []) + preamble + toolChange + [toolLengthOffset, spindleOn, dwell, spindleOff, rapid, linear,
-                                                                   arcCW, arcCCW] + footer + (pause ?? [])
-        guard templates.contains(where: { $0.unicodeScalars.contains { $0 == "\r" || $0 == "\n" } }) else { return nil }
-        return "A template line contains a line break: put each line on its own line."
+        let scalars = templateLines.flatMap(\.unicodeScalars)
+        if scalars.contains(where: { $0 == "\r" || $0 == "\n" }) {
+            return "A template line contains a line break: put each line on its own line."
+        }
+        if scalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+            return "A template line contains a tab or another control character: use spaces."
+        }
+        if scalars.contains(where: { !$0.isASCII }) {
+            return "A template line contains a character outside plain ASCII, which controllers read differently: use plain ASCII."
+        }
+        return nil
+    }
+
+    private var templateLines: [String] {
+        (prelude ?? []) + preamble + toolChange + [toolLengthOffset, spindleOn, dwell, spindleOff, rapid, linear, arcCW, arcCCW]
+            + footer + (pause ?? [])
     }
 
     /// Why this post would write what its controller misreads, or nil. Checked by the builder like `dwellProblem`, so a copy
@@ -328,6 +352,13 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     ///   controller setting).
     public var postProblem: String? {
         if let lineBreakProblem { return lineBreakProblem }
+        if DialectChecks.isGRBL(self), templateLines.contains(where: { $0.utf8.contains(where: DialectChecks.grblRealtimeBytes.contains) }) {
+            return "GRBL acts on '?', '~' and '!' as real-time commands, even in a comment: write template lines without them."
+        }
+        if templateLines.contains(where: { !GCodeParser.parse($0, comments: parserComments).nestedCommentLines.isEmpty }) {
+            return "A template line has a \"(\" inside a ( … ) comment: comments do not nest, so the first \")\" ends it and the "
+                + "rest of the line runs as code."
+        }
         if commentStyle == .apostrophe, controller != nil {
             return "A post that writes ' comments cannot declare a controller for touch-plate tool changes: Mach4 and GRBL are "
                 + "not documented to read them."
@@ -369,7 +400,7 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     /// The dwell word and placeholder a dwell template writes (`G4 P{SECONDS}` → `P`, `SECONDS`), case, spacing and leading
     /// zeros ignored, either order; nil when it is not a G4 and one placeholder word.
     public static func dwellForm(_ template: String) -> (letter: Character, placeholder: String)? {
-        let words = template.uppercased().split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        let words = GCodeParser.asciiUppercased(template).split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
         guard words.count == 2, let g = words.firstIndex(where: { $0.range(of: #"^G0*4$"#, options: .regularExpression) != nil })
         else { return nil }
         let word = words[1 - g]

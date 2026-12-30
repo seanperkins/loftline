@@ -55,9 +55,14 @@ struct ProgramBuilder {
         for line in render(profile.prelude ?? []) { w.raw(line) }
         if profile.headerComments { writeHeader(into: &w, toolpaths: active) }
         w.code(profile.unitsCode)
-        for line in render(profile.preamble) { w.code(line) }
-        // Absolute arc centres are never a controller's default: state the mode unless the preamble does.
-        if profile.arcOutput == .absoluteIJ, !profile.preamble.contains(where: { $0.contains("G90.1") }) {
+        let preamble = render(profile.preamble)
+        for line in preamble { w.code(line) }
+        // Absolute arc centres are never a controller's default: state the mode unless the preamble's code leaves it set
+        // (a block-delete line may be skipped, so it sets nothing).
+        let parsedPreamble = GCodeParser.parse(preamble.joined(separator: "\n"), comments: profile.parserComments)
+        let preambleArcMode = parsedPreamble.blocks.filter { !parsedPreamble.blockDeleteLines.contains($0.line) }
+            .flatMap { $0.values("G") }.last { $0 == 90.1 || $0 == 91.1 }
+        if profile.arcOutput == .absoluteIJ, preambleArcMode != 90.1 {
             w.code("G90.1")
         }
 
@@ -81,7 +86,7 @@ struct ProgramBuilder {
                 coolantOff(&coolantOn, into: &w)
                 if let c = tp.coolant { w.code(c.code); coolantOn = c }
             }
-            w.comment("Toolpath: \(tp.name) [\(tp.kind.displayName)]")
+            if profile.emitsBodyComments { w.comment("Toolpath: \(tp.name) [\(tp.kind.displayName)]") }
             writeMoves(tp.moves, into: &w)
             // A stop belongs between toolpaths: the program's own end already stops the machine.
             if let pause = tp.pauseAfter {   // `ProgramPauses.effective`: a toolpath that cuts follows
@@ -123,9 +128,9 @@ struct ProgramBuilder {
             "HOME_X": fmt(setup.home.x),
             "HOME_Y": fmt(setup.home.y),
             "HOME_Z": fmt(coords.homeZ),
-            "JOB_NAME": TemplateRenderer.commentSafe(job.name),
-            "POST_NAME": TemplateRenderer.commentSafe(profile.name),
-            "POST_VERSION": TemplateRenderer.commentSafe(profile.version),
+            "JOB_NAME": profile.commentText(job.name),
+            "POST_NAME": profile.commentText(profile.name),
+            "POST_VERSION": profile.commentText(profile.version),
             "SECONDS": NumberFormat.compact(profile.spindleDwellSeconds),
         ]
     }
@@ -134,7 +139,7 @@ struct ProgramBuilder {
         var values = baseValues()
         if let tp = tool {
             values["T"] = String(tp.tool.number)
-            values["TOOL_NAME"] = TemplateRenderer.commentSafe(tp.tool.name)
+            values["TOOL_NAME"] = profile.commentText(tp.tool.name)
             values["S"] = NumberFormat.fixed(tp.spindleRPM, decimals: 0)
         }
         return TemplateRenderer(values: values).render(lines)
@@ -188,9 +193,9 @@ struct ProgramBuilder {
     /// Retract, stop the spindle, show the message and wait for the operator (M0, or M1 for an optional stop).
     private func writePause(_ pause: PauseStep, after tp: Toolpath, into w: inout GCodeWriter) {
         w.retract(to: coords.safeZ)
-        w.comment("Pause after toolpath: \(tp.name)")
+        if profile.emitsBodyComments { w.comment("Pause after toolpath: \(tp.name)") }
         var values = baseValues()
-        values["MESSAGE"] = TemplateRenderer.commentSafe(pause.text(afterToolpath: tp.name))
+        values["MESSAGE"] = profile.commentText(pause.text(afterToolpath: tp.name))
         values["STOP"] = profile.stopCode(for: pause)
         for line in TemplateRenderer(values: values).render(profile.pauseLines) { w.code(line) }
     }
@@ -294,7 +299,7 @@ struct ProgramBuilder {
 
     /// A message the controller shows while it waits at the next `M0` (the pause's form, so Mach4 displays it).
     private func message(_ text: String, into w: inout GCodeWriter) {
-        let safe = TemplateRenderer.commentSafe(text)
+        let safe = profile.commentText(text)
         w.code(profile.commentStyle.message(safe))
     }
 

@@ -1431,5 +1431,27 @@
   `LoftLineDocument.liveReliefEdit` without firing `perform` or undo snapshots at 60 Hz, committing a single undoable step on release and
   leaving a clean foundation for Spec 2 sculpting brushes alongside the Z-up mask-aware `HeightfieldMesh.update(from: ReliefGrid, dirty:)`.
 
+## Post engine safety gaps (2026-12-28, #99 items 5, 6, 8)
+
+- **body-comments — `PostProfile.bodyComments` is a one-case enum (`.omit`).** nil keeps writing `Toolpath: …` and `Pause after
+  toolpath: …`, so no file can spell out the default and built-ins recognised by value never drift. `.omit` needs schema 6, so an
+  older LoftLine refuses the post rather than writing the comments. The editor's stop checks post a copy with `bodyComments = nil`:
+  they find a stop by its comment marker.
+- **optional-stop — a literal `M1` is an error where `honoursOptionalStop` is false.** Those controllers ignore it (GRBL), sleep
+  (Carbide Motion) or document no switch, so the operator would not get the stop a template asked for.
+- **grbl-firmware — the GRBL checks follow its firmware, not RS274NGC.** `protocol.c` drops comments, spaces and control characters
+  before buffering, and `LINE_BUFFER_SIZE` 80 holds 79 bytes and a terminator: so the line limit counts compact code bytes. GRBL
+  rejects `G90.1` and raises Error 33 on arcs below 3 decimals (mm) or 4 (inch); a literal arc is checked even when the post writes
+  its own arcs as lines. `( … )` comments do not nest (one comment flag, closed by the first `)`), so a nested `(` is an error: with
+  nesting read differently by the validator and the controller, `((note)M1` would hide a live M1. A bare CR ends a line, and the arc
+  centre mode is read from parsed code, never from text that may sit in a comment. Spaces mean nothing inside a word (`M0 1` is
+  M01, `G90 .1` is G90.1), a `/` after the start of a line is an error (GRBL drops it and joins the words), and a block-delete
+  `G90.1`/`G91.1` sets no mode, since the controller may skip it. GRBL's serial interrupt acts on `?`, `~` and `!` and drops them
+  before buffering, even inside a comment: a line holding one is an error, GRBL posts write a space for them in comment text, and
+  no line with unreadable text proves a stop. Lines, comments and words are scanned by Unicode scalar and the GRBL checks by byte, so
+  a combining mark cannot fold a `)` or `!` into one Swift Character; GRBL lines and templates must be plain ASCII, since it reads
+  bytes from 0x80 up as real-time overrides. Case mapping, trimming and digits are ASCII-only (Unicode would read `ſ` as S, a
+  no-break space as blank, `²` as a digit), and every post's template lines must be plain ASCII, not only what the editor saves.
+
 
 

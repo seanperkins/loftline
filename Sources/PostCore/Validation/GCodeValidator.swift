@@ -125,7 +125,11 @@ public struct GCodeValidator: Sendable {
         var check = MotionChecker(profile: profile, job: job, jobUnits: units, units: profile.units, checksTravel: true)
         var carried = IssueCollector()
         for g in parsed.garbage {
-            if profile.parserComments == .apostrophe {
+            if g.text == "/" {
+                carried.add("mid-line-slash", .error, line: g.line,
+                            "A '/' after the start of a line: GRBL drops it and joins the words around it (M0/1 reads as M01), "
+                                + "other controllers refuse the line")
+            } else if profile.parserComments == .apostrophe {
                 // A controller that reads only `'` comments runs any other text as code.
                 if ["(", ")", ";"].contains(g.text) {
                     carried.add("garbage-comment", .error, line: g.line,
@@ -144,7 +148,46 @@ public struct GCodeValidator: Sendable {
         // MASSO changes tools only with the spindle stopped and the T word first ("Txx M06 is correct and behaves differently
         // to M06 Txx"), and skips a block-delete line when Block Delete is on (#99 item 11).
         let masso = BuiltInPosts.family(of: profile.id).map(DialectChecks.massoIDs.contains) ?? false
+        let grbl = DialectChecks.isGRBL(profile)
+        if grbl {
+            for (index, raw) in GCodeParser.lines(gcode).enumerated() {
+                // Byte by byte, as GRBL's serial interrupt reads them: a combining mark cannot hide one inside a Character.
+                if raw.utf8.contains(where: DialectChecks.grblRealtimeBytes.contains) {
+                    carried.add("grbl-realtime-char", .error, line: index + 1,
+                                "GRBL acts on '?', '~' and '!' as real-time commands wherever they appear, even in a comment, and "
+                                    + "drops them from the line (M0?1 reads as M01)")
+                }
+                if raw.utf8.contains(where: { ($0 < 0x20 && $0 != 0x09) || $0 >= 0x7F }) {
+                    carried.add("grbl-non-ascii", .error, line: index + 1,
+                                "GRBL reads bytes from 0x80 up as real-time overrides and drops control bytes, even in a comment, "
+                                    + "so the line it runs is not the line written: use plain ASCII")
+                }
+                let bytes = GCodeParser.stripComments(raw, comments: profile.parserComments).code.utf8.filter { $0 > 0x20 }.count
+                if bytes > DialectChecks.grblLineBufferBytes {
+                    carried.add("line-length", .warning, line: index + 1,
+                                "Line exceeds GRBL's \(DialectChecks.grblLineBufferBytes)-byte line buffer (\(bytes) bytes of code "
+                                    + "without comments and spaces): GRBL may overflow and drop the line")
+                }
+            }
+        } else if DialectChecks.isRS274LineLengthFamily(profile) {
+            for (index, raw) in GCodeParser.lines(gcode).enumerated() where raw.count > DialectChecks.rs274MaxLineLength {
+                carried.add("line-length", .warning, line: index + 1,
+                            "Line exceeds the \(DialectChecks.rs274MaxLineLength)-character controller line limit (\(raw.count) characters)")
+            }
+        }
+        for line in parsed.nestedCommentLines {
+            carried.add("nested-comment", .error, line: line,
+                        "A '(' inside a ( … ) comment: comments do not nest, so the first ')' ends it and the rest of the line runs as code")
+        }
+        // Reported at most once, without a "(n more)" count, so the message matches `DialectChecks` and merges with it.
+        var reportedGRBLArcPrecision = false, reportedGRBLAbsoluteArcs = false
+        func reportGRBLAbsoluteArcs(line: Int) {
+            guard !reportedGRBLAbsoluteArcs else { return }
+            reportedGRBLAbsoluteArcs = true
+            carried.add("grbl-absolute-arcs", .error, line: line, DialectChecks.grblAbsoluteArcsMessage)
+        }
         let blockDeleted = Set(parsed.blockDeleteLines)
+        var absoluteArcMode: Bool?
         var pendingT = false
         // The last spindle word (3, 4 or 5): MASSO wants an M5 before M6, not just a spindle never started.
         var lastSpindleWord: Double?
@@ -229,6 +272,14 @@ public struct GCodeValidator: Sendable {
                     }
                     gUnits = u
                 case 90: absolute = true; sawAbsolute = true
+                case 90.1, 91.1:
+                    if g == 90.1, grbl { reportGRBLAbsoluteArcs(line: b.line) }
+                    if blockDeleted.contains(b.line) {
+                        carried.add("arc-centre-mode-block-delete", .error, line: b.line,
+                                    "G90.1/G91.1 on a block-delete line: the arc centre mode would depend on the Block Delete switch")
+                    } else {
+                        absoluteArcMode = g == 90.1
+                    }
                 case 91:
                     absolute = false
                     carried.add("incremental", .warning, line: b.line, "Incremental positioning (G91) in program")
@@ -274,7 +325,12 @@ public struct GCodeValidator: Sendable {
                 switch m {
                 case 3, 4: spindleOn = true; lastSpindleWord = m
                 case 5: spindleOn = false; lastSpindleWord = m
-                case 0, 1: stop = Int(m)
+                case 0, 1:
+                    stop = Int(m)
+                    if m == 1, !profile.honoursOptionalStop {
+                        carried.add("optional-stop-unsupported", .error, line: b.line,
+                                    DialectChecks.unsupportedOptionalStopMessage(for: profile))
+                    }
                 case 6:
                     if masso {
                         if lastSpindleWord != 5 {
@@ -327,6 +383,21 @@ public struct GCodeValidator: Sendable {
                 carried.add("reference-and-motion", .error, line: b.line,
                             "G28/G30 and a motion code on one block: which move the controller makes is ambiguous")
             }
+            if !nonMotion, (motion == 2 || motion == 3), grbl, !reportedGRBLArcPrecision,
+               bx != nil || by != nil || bz != nil || b.value("I") != nil || b.value("J") != nil || b.value("R") != nil,
+               let message = DialectChecks.grblArcPrecisionMessage(for: profile, requireArcOutputEnabled: false) {
+                reportedGRBLArcPrecision = true
+                carried.add("grbl-arc-precision", .warning, line: b.line, message)
+            }
+            if !nonMotion, motion == 2 || motion == 3, b.value("I") != nil || b.value("J") != nil {
+                let absoluteCentres = absoluteArcMode ?? (profile.arcOutput == .absoluteIJ)
+                if grbl, absoluteCentres { reportGRBLAbsoluteArcs(line: b.line) }
+                if let mode = absoluteArcMode, profile.arcOutput != .linearize, mode != (profile.arcOutput == .absoluteIJ) {
+                    carried.add("arc-centre-mode", .error, line: b.line, mode
+                        ? "Arc I/J read as absolute centres (G90.1 in force) but the post writes them incremental"
+                        : "Arc I/J read as incremental (G91.1 in force) but the post writes absolute centres")
+                }
+            }
             if !nonMotion, bx != nil || by != nil || bz != nil {
                 if let m = reference ? 0 : motion {
                     // The program's coordinates are absolute; a template's G91 makes the controller add them up instead.
@@ -376,7 +447,7 @@ public struct GCodeValidator: Sendable {
                                     check.issues.add("arc-no-centre", .error, line: b.line, "Arc without I/J or R")
                                 }
                             } else {
-                                let c = profile.arcOutput == .absoluteIJ
+                                let c = (absoluteArcMode ?? (profile.arcOutput == .absoluteIJ))
                                     ? Vec2(i ?? s.x, j ?? s.y)
                                     : Vec2(s.x + (i ?? 0), s.y + (j ?? 0))
                                 let r0 = s.xy.distance(to: c), r1 = target.xy.distance(to: c)

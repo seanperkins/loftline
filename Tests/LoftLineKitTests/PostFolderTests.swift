@@ -74,6 +74,16 @@ import Testing
         #expect(s.load().profiles.first { $0.id == "quiet" }?.pause == nil)
     }
 
+    /// A re-imported copy is renamed from its built-in stem, never chained (`…-custom-1-custom-1`), and keeps its family.
+    @Test func importIDNeverChainsCustomSuffixes() throws {
+        let (s, dir) = store()
+        let copy = BuiltInPosts.genericGRBLMM.id + "-custom-1"
+        try write(custom(copy), as: "\(copy).json", in: dir)
+        let id = s.importID(for: copy)
+        #expect(id == BuiltInPosts.genericGRBLMM.id + "-custom-2")
+        #expect(BuiltInPosts.family(of: id) == BuiltInPosts.genericGRBLMM.id)
+    }
+
     @Test func newIDAvoidsSkippedAndCaseClashes() throws {
         let (s, dir) = store()
         try Data("{".utf8).write(to: dir.appendingPathComponent("avid-pro6096-mach4-inch-custom-1.json"))   // skipped

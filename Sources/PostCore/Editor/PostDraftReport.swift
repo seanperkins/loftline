@@ -72,7 +72,8 @@ public struct PostDraftReport: Sendable {
     /// (#128), since a post file or a project copy never passes the editor; it cannot be checked in `ProgramBuilder.build`,
     /// through which the sample itself is posted.
     public static func sampleStopProblem(_ post: PostProfile) -> String? {
-        let sample = plainSample(post)
+        var sample = plainSample(post)
+        sample.bodyComments = nil
         guard let text = try? TemplatePostProcessor(profile: sample).post(PostSampleJob.job(for: post)) else { return nil }
         return stopProblems(text: text, parsed: GCodeParser.parse(text, comments: sample.parserComments)).first
     }
@@ -156,27 +157,27 @@ public struct PostDraftReport: Sendable {
     static func placeholderProblems(_ line: String, template: Template, label: String,
                                     style: PostProfile.CommentStyle, unsafeOnly: Bool = false) -> [String] {
         var out: [String] = []
-        let chars = Array(line)
-        var i = 0, open = 0, semicolon = false
+        let chars = Array(line.unicodeScalars)
+        var i = 0, inParen = false, semicolon = false
         while i < chars.count {
             let c = chars[i]
-            if c == "\n" || c == "\r" || c == "\r\n" { open = 0; semicolon = false; i += 1; continue }
-            // A `;` (or `'`) starts a comment only outside parentheses (as the parser reads it).
+            if c == "\n" || c == "\r" { inParen = false; semicolon = false; i += 1; continue }
+            // A `;` (or `'`) starts a comment only outside parentheses, and the first `)` ends one (as the parser reads it).
             if style == .apostrophe {
                 if c == "'" { semicolon = true }
-            } else if c == "(" { open += 1 } else if c == ")" { open = max(0, open - 1) } else if c == ";", open == 0 { semicolon = true }
+            } else if c == "(" { inParen = true } else if c == ")" { inParen = false } else if c == ";", !inParen { semicolon = true }
             if c == "}" {
                 if !unsafeOnly { out.append("\(label): a \"}\" that closes no placeholder in \"\(line)\".") }
                 i += 1; continue
             }
             guard c == "{" else { i += 1; continue }
             var j = i + 1, name = ""
-            while j < chars.count, chars[j].isASCII, chars[j].isUppercase || chars[j] == "_" { name.append(chars[j]); j += 1 }
+            while j < chars.count, ("A"..."Z").contains(chars[j]) || chars[j] == "_" { name.unicodeScalars.append(chars[j]); j += 1 }
             guard j < chars.count, chars[j] == "}", !name.isEmpty else {
                 if !unsafeOnly { out.append("\(label): a \"{\" that is not a placeholder in \"\(line)\".") }
                 i += 1; continue
             }
-            let inComment = open > 0 || semicolon
+            let inComment = inParen || semicolon
             if !(placeholders[template] ?? []).contains(name) {
                 if !unsafeOnly { out.append("\(label) cannot use {\(name)}.") }
             } else if textPlaceholders.contains(name), !inComment {
@@ -204,12 +205,25 @@ public struct PostDraftReport: Sendable {
         let validator = GCodeValidator(profile: post, job: job.job, units: job.units)
         let parsed = GCodeParser.parse(text, comments: post.parserComments)
         let found = validator.validate(toolpaths: job.toolpaths) + validator.validate(gcode: text)
+        let dialect = DialectChecks.issues(toolpaths: job.toolpaths, profile: post)
+            .filter { issue in issue.severity == .error && !found.contains { $0.message == issue.message } }
         let noSpeed = BuiltInPosts.family(of: post.id).map(BuiltInPosts.noSpindleSpeedIDs.contains) ?? false
-        for issue in found where !Self.isAllowedLift(issue, parsed: parsed) && !(noSpeed && Self.isNoSpeed(issue)) {
+        for issue in found + dialect where !Self.isAllowedLift(issue, parsed: parsed) && !(noSpeed && Self.isNoSpeed(issue)) {
             issues.append(issue)
             problems.append(label + "The sample program: \(issue.description)")
         }
-        problems += Self.stopProblems(text: text, parsed: parsed).map { label + $0 }
+        let stopText: String
+        let stopParsed: GCodeParser.Result
+        if post.emitsBodyComments {
+            stopText = text
+            stopParsed = parsed
+        } else {
+            var marked = post
+            marked.bodyComments = nil
+            stopText = (try? TemplatePostProcessor(profile: marked).post(job)) ?? text
+            stopParsed = GCodeParser.parse(stopText, comments: marked.parserComments)
+        }
+        problems += Self.stopProblems(text: stopText, parsed: stopParsed).map { label + $0 }
         return text
     }
 
@@ -245,12 +259,10 @@ public struct PostDraftReport: Sendable {
         }
         guard let aLine = found[0].first, let bLine = found[1].first, let cLine = found[2].first, let pauseLine = found[3].first
         else { return ["The sample program is missing its toolpath comments; check the comment style."] }
-        // A `/` line, also after a line number (`N10 /M0`, which a numbering post writes), may be skipped by the controller.
-        let skippable = Set(parsed.blockDeleteLines).union(lines.indices.filter { i in
-            let body = lines[i].trimmingCharacters(in: .whitespaces)
-            let unnumbered = body.first.map { $0 == "N" || $0 == "n" } == true
-                ? body.dropFirst().drop { $0.isNumber }.drop { $0 == " " } : Substring(body)
-            return unnumbered.hasPrefix("/")
+        // A `/` line, also after a line number (`N10 /M0`, which a numbering post writes), may be skipped by the controller, and
+        // a line with text the parser cannot read may be read otherwise (GRBL reads `M0/1` and `M0?1` as M01): neither is a stop.
+        let skippable = Set(parsed.blockDeleteLines).union(parsed.garbage.map(\.line)).union(lines.indices.filter { i in
+            GCodeParser.afterLineNumber(GCodeParser.trimmedASCII(Substring(lines[i]))).unicodeScalars.first == "/"
         }.map { $0 + 1 })
         var out: [String] = []
         func isCut(_ b: GCodeBlock) -> Bool {
