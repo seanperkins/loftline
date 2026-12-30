@@ -316,9 +316,9 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// One line per template line, printable text only: a line break inside one (a post read from JSON never passes the editor)
-    /// would be counted as two lines by the parser and as one by the stop check, and would break the file's line endings; a tab
-    /// or other control character is read differently by different controllers. Checked before the dwell, so a broken dwell
-    /// template is refused for it.
+    /// would be counted as two lines by the parser and as one by the stop check, and would break the file's line endings; a tab,
+    /// another control character or a non-ASCII one is read differently by different controllers. Checked before the dwell, so a
+    /// broken dwell template is refused for it.
     public var lineBreakProblem: String? {
         let scalars = templateLines.flatMap(\.unicodeScalars)
         if scalars.contains(where: { $0 == "\r" || $0 == "\n" }) {
@@ -326,6 +326,9 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
         }
         if scalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
             return "A template line contains a tab or another control character: use spaces."
+        }
+        if scalars.contains(where: { !$0.isASCII }) {
+            return "A template line contains a character outside plain ASCII, which controllers read differently: use plain ASCII."
         }
         return nil
     }
@@ -349,11 +352,8 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     ///   controller setting).
     public var postProblem: String? {
         if let lineBreakProblem { return lineBreakProblem }
-        if DialectChecks.isGRBL(self), templateLines.contains(where: { line in
-            line.utf8.contains { $0 >= 0x7F || DialectChecks.grblRealtimeBytes.contains($0) }
-        }) {
-            return "GRBL acts on '?', '~', '!' and bytes from 0x80 up as real-time commands, even in a comment: write template lines "
-                + "in plain ASCII without them."
+        if DialectChecks.isGRBL(self), templateLines.contains(where: { $0.utf8.contains(where: DialectChecks.grblRealtimeBytes.contains) }) {
+            return "GRBL acts on '?', '~' and '!' as real-time commands, even in a comment: write template lines without them."
         }
         if templateLines.contains(where: { !GCodeParser.parse($0, comments: parserComments).nestedCommentLines.isEmpty }) {
             return "A template line has a \"(\" inside a ( … ) comment: comments do not nest, so the first \")\" ends it and the "
@@ -400,7 +400,7 @@ public struct PostProfile: Codable, Hashable, Identifiable, Sendable {
     /// The dwell word and placeholder a dwell template writes (`G4 P{SECONDS}` → `P`, `SECONDS`), case, spacing and leading
     /// zeros ignored, either order; nil when it is not a G4 and one placeholder word.
     public static func dwellForm(_ template: String) -> (letter: Character, placeholder: String)? {
-        let words = template.uppercased().split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+        let words = GCodeParser.asciiUppercased(template).split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
         guard words.count == 2, let g = words.firstIndex(where: { $0.range(of: #"^G0*4$"#, options: .regularExpression) != nil })
         else { return nil }
         let word = words[1 - g]

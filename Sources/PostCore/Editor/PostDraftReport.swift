@@ -262,10 +262,7 @@ public struct PostDraftReport: Sendable {
         // A `/` line, also after a line number (`N10 /M0`, which a numbering post writes), may be skipped by the controller, and
         // a line with text the parser cannot read may be read otherwise (GRBL reads `M0/1` and `M0?1` as M01): neither is a stop.
         let skippable = Set(parsed.blockDeleteLines).union(parsed.garbage.map(\.line)).union(lines.indices.filter { i in
-            let body = lines[i].trimmingCharacters(in: .whitespaces)
-            let unnumbered = body.first.map { $0 == "N" || $0 == "n" } == true
-                ? body.dropFirst().drop { $0.isNumber }.drop { $0 == " " } : Substring(body)
-            return unnumbered.hasPrefix("/")
+            GCodeParser.afterLineNumber(GCodeParser.trimmedASCII(Substring(lines[i]))).unicodeScalars.first == "/"
         }.map { $0 + 1 })
         var out: [String] = []
         func isCut(_ b: GCodeBlock) -> Bool {

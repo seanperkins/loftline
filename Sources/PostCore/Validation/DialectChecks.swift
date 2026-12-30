@@ -26,7 +26,7 @@ public enum DialectChecks {
     /// Status, cycle start and feed hold: GRBL's serial interrupt acts on them and drops them before the line is buffered
     /// (`serial.c`), even inside a comment.
     static let grblRealtimeCharacters: Set<Character> = ["?", "~", "!"]
-    static let grblRealtimeBytes: Set<UInt8> = [0x3F, 0x7E, 0x21]
+    static let grblRealtimeBytes = Set(grblRealtimeCharacters.compactMap(\.asciiValue))
     /// RS274NGC / LinuxCNC / Mach3 / Mach4 raw line buffer limit (#99 item 5).
     static let rs274MaxLineLength = 256
     /// CNC12's documented dwell range, seconds.

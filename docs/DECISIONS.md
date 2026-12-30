@@ -1450,7 +1450,8 @@
   before buffering, even inside a comment: a line holding one is an error, GRBL posts write a space for them in comment text, and
   no line with unreadable text proves a stop. Lines, comments and words are scanned by Unicode scalar and the GRBL checks by byte, so
   a combining mark cannot fold a `)` or `!` into one Swift Character; GRBL lines and templates must be plain ASCII, since it reads
-  bytes from 0x80 up as real-time overrides.
+  bytes from 0x80 up as real-time overrides. Case mapping, trimming and digits are ASCII-only (Unicode would read `ſ` as S, a
+  no-break space as blank, `²` as a digit), and every post's template lines must be plain ASCII, not only what the editor saves.
 
 
 

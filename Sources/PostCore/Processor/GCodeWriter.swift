@@ -39,12 +39,12 @@ struct GCodeWriter {
     /// A line written as it is, never numbered: the post's program wrapper (`prelude`), which a controller reads before any
     /// numbered block.
     mutating func raw(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let trimmed = String(GCodeParser.trimmedASCII(Substring(text)))
         if !trimmed.isEmpty { lines.append(trimmed) }
     }
 
     private mutating func append(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let trimmed = String(GCodeParser.trimmedASCII(Substring(text)))
         guard !trimmed.isEmpty else { return }
         // A `%` is the tape's end marker, never a numbered block.
         if trimmed.hasPrefix("(") || trimmed.hasPrefix(";") || trimmed.hasPrefix("'") || trimmed == "%" || !profile.lineNumbers {

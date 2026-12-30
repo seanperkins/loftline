@@ -472,7 +472,7 @@ import Testing
         #expect(GCodeParser.lines("G0 X1\r\u{0301}G0 X2").count == 2)
 
         let p = try PostProfile.fromJSON(copy(BuiltInPosts.genericGRBLInch) { $0.toolChange = ["M5", stop] }.toJSON())
-        #expect(PostDraftReport.sampleStopProblem(copy(BuiltInPosts.avidMach4Inch) { $0.toolChange = ["M5", stop] }) != nil)
+        #expect(copy(BuiltInPosts.avidMach4Inch) { $0.toolChange = ["M5", stop] }.postProblem?.contains("plain ASCII") == true)
         #expect(!PostDraftReport.make(p).canSave)
         #expect(p.postProblem?.contains("plain ASCII") == true)
         let issues = validate(wrap("M5\n\(stop)\nM3 S18000"), profile: p, units: .inch)
@@ -486,5 +486,46 @@ import Testing
         }
         #expect(validate(wrap("(Done\u{FE0F})"), profile: BuiltInPosts.genericGRBLInch, units: .inch)
             .contains { $0.message.contains("plain ASCII") })
+    }
+
+    /// Only ASCII is case-mapped, trimmed or counted as a digit: Unicode rules would read `ſ` as S, a no-break space as blank
+    /// and `²` as a line number's digit.
+    @Test func onlyASCIIIsUppercasedTrimmedOrADigit() {
+        for text in ["\u{017F}18000 M3", "\u{0131}5"] {
+            let parsed = GCodeParser.parse(text, comments: .standard)
+            #expect(!parsed.garbage.isEmpty && !parsed.blocks.contains { $0.value("S") != nil || $0.value("I") != nil }, "\(text)")
+        }
+        for text in ["T1 M6\u{00A0}(change)", "\u{00A0}M3 S18000"] {
+            #expect(GCodeParser.parse(text, comments: .standard).garbage.map(\.text) == ["\u{00A0}"], "\(text)")
+        }
+        let numbered = GCodeParser.parse("N\u{00B2} /M0", comments: .standard)
+        #expect(numbered.blockDeleteLines.isEmpty && !numbered.garbage.isEmpty)
+        #expect(GCodeParser.parse("N10 /M0", comments: .standard).blockDeleteLines == [1])
+
+        #expect(PostProfile.dwellForm("G4 P{M\u{0131}LLISECONDS}") == nil)
+        #expect(PostProfile.dwellForm("g4 p{MILLISECONDS}")?.placeholder == "MILLISECONDS")
+
+        for profile in [BuiltInPosts.massoG3MM, BuiltInPosts.ncstudioMM] {
+            let issues = validate(wrap("\u{00A0}M3 S18000\nT1 M6\u{00A0}(change)", unitsCode: "G21", safe: "5"), profile: profile,
+                                  units: .millimeter)
+            #expect(issues.contains { $0.message.contains("Unrecognised") && $0.line == 5 }, "\(profile.id): \(issues)")
+            let p = copy(profile) { $0.spindleOn = "\u{017F}{S} M3" }
+            #expect(p.postProblem?.contains("plain ASCII") == true, "\(profile.id)")
+        }
+    }
+
+    /// GRBL drops control bytes and resets on 0x18 (Ctrl-X), even in a comment; a tab is only whitespace.
+    @Test func grblRefusesEveryControlByteButTab() {
+        let controls = (0x00...0x1F).filter { ![0x09, 0x0A, 0x0D].contains($0) } + [0x7F]
+        for byte in controls {
+            let c = String(Character(Unicode.Scalar(UInt8(byte))))
+            for line in ["G0\(c)X1", "(abc\(c)xyz)"] {
+                let issues = validate(wrap(line), profile: BuiltInPosts.genericGRBLInch, units: .inch)
+                #expect(issues.contains { $0.severity == .error && $0.message.contains("plain ASCII") && $0.line == 5 },
+                        "0x\(String(byte, radix: 16)) in \(line.debugDescription): \(issues)")
+            }
+        }
+        let tab = validate(wrap("G0\tX1 (a\tb)"), profile: BuiltInPosts.genericGRBLInch, units: .inch)
+        #expect(!tab.contains { $0.severity == .error }, "\(tab)")
     }
 }

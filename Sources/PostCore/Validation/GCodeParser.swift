@@ -61,6 +61,25 @@ public enum GCodeParser {
         return out
     }
 
+    /// `s` without leading and trailing ASCII spaces and tabs: a no-break space is not blank to a controller.
+    static func trimmedASCII(_ s: Substring) -> Substring {
+        let u = s.unicodeScalars
+        guard let first = u.firstIndex(where: { $0 != " " && $0 != "\t" }),
+              let last = u.lastIndex(where: { $0 != " " && $0 != "\t" }) else { return "" }
+        return Substring(u[first...last])
+    }
+
+    /// Where a block-delete `/` would stand: after an `N`, its ASCII digits and spaces (`N10 /M5`, which a numbering post writes).
+    static func afterLineNumber(_ s: Substring) -> Substring {
+        guard let n = s.unicodeScalars.first, n == "N" || n == "n" else { return s }
+        return Substring(s.unicodeScalars.dropFirst().drop { ("0"..."9").contains($0) }.drop { $0 == " " || $0 == "\t" })
+    }
+
+    /// Only `a` to `z` change: Unicode case mapping would read `ſ` as S and `ı` as I.
+    static func asciiUppercased(_ s: some StringProtocol) -> String {
+        String(String.UnicodeScalarView(s.unicodeScalars.map { ("a"..."z").contains($0) ? Unicode.Scalar($0.value - 32)! : $0 }))
+    }
+
     static func stripComments(_ raw: Substring, comments: Comments) -> (code: String, nested: Bool) {
         let parentheses = comments != .apostrophe
         let endOfLine: Set<Unicode.Scalar> = switch comments {
@@ -93,19 +112,17 @@ public enum GCodeParser {
             lineNo += 1
             let (body, nested) = stripComments(raw, comments: comments)
             if nested { nestedCommentLines.append(lineNo) }
-            var trimmed = body.trimmingCharacters(in: .whitespaces)
-            // A `/` first, or after a line number (`N10 /M5`, which a numbering post writes), is block delete.
-            let unnumbered = trimmed.first.map { $0 == "N" || $0 == "n" } == true
-                ? trimmed.dropFirst().drop { $0.isNumber }.drop { $0 == " " || $0 == "\t" } : Substring(trimmed)
-            if unnumbered.hasPrefix("/") {
+            var trimmed = trimmedASCII(Substring(body))
+            let unnumbered = afterLineNumber(trimmed)
+            if unnumbered.unicodeScalars.first == "/" {
                 blockDeleteLines.append(lineNo)
-                let number = trimmed.prefix(trimmed.count - unnumbered.count)
-                trimmed = (number + " " + unnumbered.dropFirst()).trimmingCharacters(in: .whitespaces)
+                let number = String(trimmed.unicodeScalars[..<unnumbered.startIndex])
+                trimmed = trimmedASCII(Substring(number + " " + String(unnumbered.unicodeScalars.dropFirst())))
             }
             if trimmed.isEmpty || trimmed == "%" { continue }
             var words: [GCodeBlock.Word] = []
             // Spaces and tabs mean nothing anywhere in a line (RS274NGC 3.3.1, GRBL `protocol.c`): `M0 1` is M01.
-            let chars = Array(trimmed.uppercased().unicodeScalars.filter { $0 != " " && $0 != "\t" })
+            let chars = Array(asciiUppercased(trimmed).unicodeScalars.filter { $0 != " " && $0 != "\t" })
             var i = 0
             while i < chars.count {
                 let c = chars[i]
